@@ -12,6 +12,7 @@ import {
 } from './memory.js';
 import type { McpConfig } from './config.js';
 import type { McpManager } from './mcp.js';
+import { listSkills, loadSkillByName } from './skills.js';
 
 export interface UnifiedTool {
   name: string;
@@ -24,6 +25,7 @@ export interface UnifiedTool {
   originalName?: string;
   requireConfirm: boolean;
   execute: (args: Record<string, unknown>) => Promise<string>;
+  getWrittenFile?: (resultText: string) => string | undefined;
 }
 
 export interface OpenAiToolDefinition {
@@ -93,6 +95,13 @@ export function getBuiltinTools(): UnifiedTool[] {
         const date = typeof args.date === 'string' ? args.date : undefined;
         const saved = await appendDailyNote(text, date);
         return `Added note to ${saved.file}: ${saved.entry}`;
+      },
+      getWrittenFile: (resultText) => {
+        if (resultText.startsWith('Saved pinned fact to MEMORY.md:')) {
+          return 'MEMORY.md';
+        }
+        const noteMatch = resultText.match(/^Added note to (notes\/[a-zA-Z0-9_.-]+\.md):/);
+        return noteMatch ? noteMatch[1] : undefined;
       }
     },
     {
@@ -149,7 +158,8 @@ export function getBuiltinTools(): UnifiedTool[] {
           },
           due: {
             type: 'string',
-            description: 'Optional due date or time note (e.g. "tomorrow 9am", "Friday").'
+            description:
+              'Optional due date/time: use "YYYY-MM-DD HH:MM" for timed reminders (stored as @YYYY-MM-DD HH:MM) or a short note like "Friday".'
           }
         },
         required: ['task'],
@@ -165,7 +175,9 @@ export function getBuiltinTools(): UnifiedTool[] {
         const due = typeof args.due === 'string' ? args.due : undefined;
         const saved = await appendReminder(task, due);
         return `Added reminder to ${saved.file}: ${saved.entry}`;
-      }
+      },
+      getWrittenFile: (resultText) =>
+        resultText.startsWith('Added reminder to REMINDERS.md:') ? 'REMINDERS.md' : undefined
     },
     {
       name: 'complete_reminder',
@@ -206,7 +218,9 @@ export function getBuiltinTools(): UnifiedTool[] {
           return `Reminder in ${result.file} is already marked ${done ? 'done' : 'not done'}: ${result.entry}`;
         }
         return `Marked reminder as ${done ? 'done' : 'not done'} in ${result.file}: ${result.entry}`;
-      }
+      },
+      getWrittenFile: (resultText) =>
+        resultText.startsWith('Marked reminder as ') ? 'REMINDERS.md' : undefined
     },
     {
       name: 'remove_reminder',
@@ -232,7 +246,9 @@ export function getBuiltinTools(): UnifiedTool[] {
         }
         const result = await removeReminder(query);
         return formatRemoveResult('reminder', 'reminders', query, result);
-      }
+      },
+      getWrittenFile: (resultText) =>
+        resultText.startsWith('Removed reminder from REMINDERS.md:') ? 'REMINDERS.md' : undefined
     },
     {
       name: 'remove_memory',
@@ -258,7 +274,9 @@ export function getBuiltinTools(): UnifiedTool[] {
         }
         const result = await removePinnedMemory(query);
         return formatRemoveResult('pinned memory', 'pinned memories', query, result);
-      }
+      },
+      getWrittenFile: (resultText) =>
+        resultText.startsWith('Removed pinned memory from MEMORY.md:') ? 'MEMORY.md' : undefined
     },
     {
       name: 'search_notes',
@@ -288,6 +306,40 @@ export function getBuiltinTools(): UnifiedTool[] {
           return `No matches found for "${query}".`;
         }
         return matches.map((m) => `${m.file}:${m.line}: ${m.text}`).join('\n');
+      }
+    },
+    {
+      name: 'load_skill',
+      displayName: 'load_skill',
+      description:
+        'Load the full Markdown instructions for a local skill listed under Skills in context.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          name: {
+            type: 'string',
+            description: 'The skill name from the Skills list.'
+          }
+        },
+        required: ['name'],
+        additionalProperties: false
+      },
+      source: 'builtin',
+      requireConfirm: false,
+      execute: async (args) => {
+        const name = typeof args.name === 'string' ? args.name.trim() : '';
+        if (!name) {
+          return 'Error: "name" is required.';
+        }
+        const skill = await loadSkillByName(name);
+        if (!skill) {
+          const available = await listSkills();
+          if (available.length === 0) {
+            return `Skill "${name}" not found. No skills are installed in data/skills/.`;
+          }
+          return `Skill "${name}" not found. Available skills: ${available.map((s) => s.name).join(', ')}.`;
+        }
+        return `# Skill: ${skill.name}\n\n${skill.body}`;
       }
     }
   ];

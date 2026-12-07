@@ -604,12 +604,14 @@ export async function runChatTurn(
           ) {
             blockFurtherCompleteReminder = true;
           }
+          const writtenFile = tool.getWrittenFile?.(resultText);
           writeSse(res, 'tool_result', {
             toolCallId: call.id,
             toolName: tool.displayName,
             serverName: tool.serverName,
             status: 'completed',
-            result: resultText
+            result: resultText,
+            ...(writtenFile ? { writtenFile } : {})
           });
           sanitizedMessages.push({
             role: 'tool',

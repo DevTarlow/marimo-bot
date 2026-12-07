@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { DATA_DIR, NOTES_DIR } from './config.js';
+import { DATA_DIR, NOTES_DIR, SKILLS_DIR } from './config.js';
+import { formatSkillCatalog, listSkills } from './skills.js';
 
 export const DEFAULT_SOUL_MD = `# Marimo
 
@@ -49,7 +50,10 @@ export function getLocalTimeString(date = new Date()): string {
 }
 
 export async function ensureDataDir(): Promise<void> {
-  await fs.mkdir(NOTES_DIR, { recursive: true });
+  await Promise.all([
+    fs.mkdir(NOTES_DIR, { recursive: true }),
+    fs.mkdir(SKILLS_DIR, { recursive: true })
+  ]);
 
   const starters: Array<[string, string]> = [
     ['SOUL.md', DEFAULT_SOUL_MD],
@@ -184,7 +188,14 @@ export async function appendPinnedMemory(fact: string): Promise<{ file: string; 
 export async function appendReminder(task: string, due?: string): Promise<{ file: string; entry: string }> {
   await ensureDataDir();
   const existing = await readMemoryFile('REMINDERS.md');
-  const dueSuffix = due && due.trim() ? ` (due: ${due.trim()})` : '';
+  const trimmedDue = due?.trim() ?? '';
+  let dueSuffix = '';
+  if (trimmedDue) {
+    const cleanDue = trimmedDue.replace(/^@/, '');
+    dueSuffix = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}$/.test(cleanDue)
+      ? ` @${cleanDue}`
+      : ` (due: ${trimmedDue})`;
+  }
   const line = `- [ ] ${task.trim()}${dueSuffix}`;
   const prefix = existing.endsWith('\n') || existing === '' ? existing : `${existing}\n`;
   await writeMemoryFile('REMINDERS.md', `${prefix}${line}\n`);
@@ -211,7 +222,10 @@ function stripEntryPrefix(query: string): string {
 }
 
 function stripDueSuffix(text: string): string {
-  return text.replace(/\s+\(due:\s*[^)]+\)$/i, '').trim();
+  return text
+    .replace(/\s+@\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\b/g, '')
+    .replace(/\s+\(due:\s*[^)]+\)$/i, '')
+    .trim();
 }
 
 function resolveUniqueEntryLine(
@@ -462,15 +476,17 @@ export async function searchMarkdownFiles(query: string, maxMatches = 30): Promi
 
 export async function buildSystemPrompt(): Promise<string> {
   await ensureDataDir();
-  const [soul, memory] = await Promise.all([
+  const [soul, memory, skills] = await Promise.all([
     readMemoryFile('SOUL.md'),
-    readMemoryFile('MEMORY.md')
+    readMemoryFile('MEMORY.md'),
+    listSkills()
   ]);
 
   const today = getLocalDateString();
   const nowTime = getLocalTimeString();
+  const skillCatalog = formatSkillCatalog(skills);
 
-  return [
+  const sections = [
     soul.trim(),
     '',
     '---',
@@ -478,5 +494,11 @@ export async function buildSystemPrompt(): Promise<string> {
     '',
     '## Pinned Memory (MEMORY.md)',
     memory.trim() || '(No pinned facts yet.)'
-  ].join('\n');
+  ];
+
+  if (skillCatalog) {
+    sections.push('', skillCatalog);
+  }
+
+  return sections.join('\n');
 }

@@ -29,8 +29,14 @@ import {
   listMemoryFiles,
   readMemoryFile,
   restoreDefaultSoul,
+  setReminderCompleted,
   writeMemoryFile
 } from './memory.js';
+import {
+  buildGroundedGreeting,
+  checkDueReminders,
+  snoozeReminder
+} from './reminders.js';
 import { getActiveTools, toOpenAiTools } from './tools.js';
 
 const HOST = process.env.HOST || '127.0.0.1';
@@ -137,6 +143,54 @@ app.post('/api/reminders/clear-completed', async (_req, res) => {
   try {
     const result = await clearCompletedReminders();
     res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.get('/api/reminders/due', async (_req, res) => {
+  try {
+    const result = await checkDueReminders();
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/reminders/complete', async (req, res) => {
+  try {
+    const { query } = (req.body ?? {}) as { query?: string };
+    if (typeof query !== 'string' || !query.trim()) {
+      res.status(400).json({ error: '"query" string is required.' });
+      return;
+    }
+    const result = await setReminderCompleted(query.trim(), true);
+    res.json({ ok: result.status === 'updated' || result.status === 'unchanged', ...result });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/reminders/snooze', async (req, res) => {
+  try {
+    const { query, minutes } = (req.body ?? {}) as { query?: string; minutes?: number };
+    if (typeof query !== 'string' || !query.trim()) {
+      res.status(400).json({ error: '"query" string is required.' });
+      return;
+    }
+    const snoozeMinutes =
+      typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0 ? minutes : 15;
+    const result = await snoozeReminder(query.trim(), snoozeMinutes);
+    res.json({ ok: result.status === 'snoozed', ...result });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.get('/api/greeting', async (_req, res) => {
+  try {
+    const result = await buildGroundedGreeting();
+    res.json(result);
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }

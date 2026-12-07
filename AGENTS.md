@@ -46,13 +46,17 @@ sections and voice; leave untouched prose alone.
 
 - `server/src/index.ts`: Express app, API routes, SSE chat endpoint.
 - `server/src/llm.ts`: chat turn loop, sampling presets, tool calls, confirmations.
-- `server/src/tools.ts`: built-in memory and reminder tools, MCP tool exposure.
+- `server/src/tools.ts`: built-in memory, skill, and reminder tools, MCP tool exposure.
+- `server/src/skills.ts`: `data/skills/*/SKILL.md` frontmatter scanner and on-demand loader.
+- `server/src/reminders.ts`: `@YYYY-MM-DD HH:MM` due reminder checks, state deduplication, snooze, and grounded greeting.
 - `server/src/mcp.ts`: MCP client manager for stdio and Streamable HTTP.
 - `server/src/memory.ts`: Markdown memory files, daily notes, system prompt.
 - `server/src/config.ts`: settings and MCP config types, defaults, sanitizers.
-- `web/src/App.tsx`: SPA shell, state, SSE event handling.
+- `web/src/App.tsx`: SPA shell, state, SSE event handling, due-reminder polling.
 - `web/src/components/`: chat, settings, memory drawer, file drop, orb.
 - `web/src/lib/api.ts`: typed API client and SSE parser.
+- `web/src/lib/alerts.ts`: browser notification and Web Audio chime helpers.
+- `skills.example/`: tracked starter `SKILL.md` templates.
 - `data/`: local runtime state (gitignored except `mcp.example.json`).
 - `web/public/`: PWA manifest and icons.
 - `package.json`: workspace scripts for `server` and `web`.

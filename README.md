@@ -74,8 +74,10 @@ Everything the bot knows lives in `data/`:
 
 - `SOUL.md`: system persona and behavior rules.
 - `MEMORY.md`: pinned facts.
-- `REMINDERS.md`: Markdown checklist.
+- `REMINDERS.md`: Markdown checklist (optional `@YYYY-MM-DD HH:MM` local timestamps trigger in-app banners, browser notifications, and a soft chime without waking the model).
+- `reminder-state.json`: tracks already-notified reminder occurrences.
 - `notes/YYYY-MM-DD.md`: daily notes, one file per day.
+- `skills/*/SKILL.md`: personal on-demand skills with YAML frontmatter (`name`, `description`). Only a 1-line catalog stays in context; `load_skill` loads full instructions when needed. See `skills.example/` for starter templates.
 - `settings.json` and `mcp.json`: app and MCP config.
 
 `data/*` is gitignored except `data/mcp.example.json`. Chat history is stored in the browser under the `marimo.chat.history.v1` localStorage key; use **New chat** or **Wrap up & save note** above the composer to reset or summarize a thread into today's daily note. Delete a note or memory file to forget that item. Deleting all of `data/` resets the app: starter Markdown and default JSON regenerate, but notes, pinned facts, and MCP setup are gone.
@@ -96,6 +98,24 @@ You can add MCP servers in **Settings -> MCP Servers & Tool Filter**, or copy `d
 
 - New MCP servers default to `requireConfirm: true`, pausing tool execution in chat until you click **Allow**, **Always allow** (saved per tool in `data/mcp.json`), or **Deny**. You can also toggle **Ask** / **Auto-allow** per tool in Settings.
 - Use the per-tool checkboxes in Settings to keep total active tools under ~10 so small local models pick tools accurately.
+
+### Optional: Local Web Fetch via MCP
+
+Marimo has no built-in URL fetcher or web crawler. If you want opt-in page fetching with `requireConfirm: true` per request, add a local fetch MCP server (for example `mcp-server-fetch` via `uvx`) in **Settings -> MCP Servers & Tool Filter** or `data/mcp.json`:
+
+```json
+{
+  "id": "fetch",
+  "name": "Local Web Fetch",
+  "enabled": true,
+  "requireConfirm": true,
+  "transport": "stdio",
+  "command": "uvx",
+  "args": ["mcp-server-fetch"],
+  "enabledTools": { "fetch": true },
+  "toolConfirmOverrides": {}
+}
+```
 
 ---
 

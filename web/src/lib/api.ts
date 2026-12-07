@@ -125,6 +125,7 @@ export type ChatStreamEvent =
         serverName?: string;
         status: 'completed' | 'denied' | 'error';
         result: string;
+        writtenFile?: string;
       };
     }
   | { type: 'error'; data: { message: string; code?: string; endpoint?: string } }
@@ -198,6 +199,25 @@ export function restoreDefaultSoul(): Promise<{ ok: boolean; file: string; conte
   );
 }
 
+export interface ScheduledReminder {
+  id: string;
+  rawLine: string;
+  task: string;
+  dueLabel: string;
+  dueTimestamp: number;
+}
+
+export interface DueRemindersResponse {
+  due: ScheduledReminder[];
+  newlyDue: ScheduledReminder[];
+}
+
+export interface GroundedGreetingResponse {
+  greeting: string | null;
+  dueCount: number;
+  yesterdayFile?: string;
+}
+
 export function clearCompletedReminders(): Promise<{
   ok: boolean;
   file: string;
@@ -210,6 +230,31 @@ export function clearCompletedReminders(): Promise<{
       method: 'POST'
     }
   );
+}
+
+export function getDueReminders(): Promise<DueRemindersResponse> {
+  return requestJson<DueRemindersResponse>('/api/reminders/due');
+}
+
+export function completeReminderDirect(query: string): Promise<{ ok: boolean; status: string }> {
+  return requestJson<{ ok: boolean; status: string }>('/api/reminders/complete', {
+    method: 'POST',
+    body: JSON.stringify({ query })
+  });
+}
+
+export function snoozeReminderDirect(
+  query: string,
+  minutes = 15
+): Promise<{ ok: boolean; status: string; dueLabel?: string }> {
+  return requestJson<{ ok: boolean; status: string; dueLabel?: string }>('/api/reminders/snooze', {
+    method: 'POST',
+    body: JSON.stringify({ query, minutes })
+  });
+}
+
+export function getGreeting(): Promise<GroundedGreetingResponse> {
+  return requestJson<GroundedGreetingResponse>('/api/greeting');
 }
 
 export function getMcpState(): Promise<McpStateResponse> {

@@ -6,19 +6,34 @@ import { MemoryDrawer } from './components/MemoryDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import {
   abortChatRun,
+  completeReminderDirect,
   confirmToolCall,
+  getDueReminders,
+  getGreeting,
   getHealth,
   getLlmStatus,
   getSettings,
+  snoozeReminderDirect,
   streamChat,
   updateSettings,
   wrapUpChat,
   type AppSettings,
   type AttachedTextFile,
-  type LlmStatus
+  type LlmStatus,
+  type ScheduledReminder
 } from './lib/api';
+import {
+  getNotificationPermission,
+  playReminderChime,
+  requestNotificationPermission,
+  showDueNotifications,
+  unlockAudio
+} from './lib/alerts';
 
 const CHAT_STORAGE_KEY = 'marimo.chat.history.v1';
+const LAST_ACTIVE_STORAGE_KEY = 'marimo.lastActiveAt.v1';
+const IDLE_GAP_MS = 15 * 60 * 1000;
+const DUE_POLL_INTERVAL_MS = 30 * 1000;
 const DEFAULT_CONTEXT_LIMIT = 16384;
 const DEFAULT_PROMPT_OVERHEAD_TOKENS = 450;
 
@@ -98,10 +113,55 @@ export const App: React.FC = () => {
   const [memoryRefreshKey, setMemoryRefreshKey] = useState(0);
 
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memoryInitialPath, setMemoryInitialPath] = useState('MEMORY.md');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [orbSettled, setOrbSettled] = useState(false);
+  const [dueReminders, setDueReminders] = useState<ScheduledReminder[]>([]);
+  const [greeting, setGreeting] = useState<string | null>(null);
+  const [notificationPermission, setNotificationPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >(getNotificationPermission);
 
   const abortRef = useRef<AbortController | null>(null);
   const currentRunIdRef = useRef<string | null>(null);
+  const settledTimerRef = useRef<number | null>(null);
+  const promptedAlertsRef = useRef(false);
+
+  const triggerSettledOrb = useCallback(() => {
+    setOrbSettled(true);
+    if (settledTimerRef.current !== null) {
+      window.clearTimeout(settledTimerRef.current);
+    }
+    settledTimerRef.current = window.setTimeout(() => {
+      setOrbSettled(false);
+      settledTimerRef.current = null;
+    }, 1400);
+  }, []);
+
+  const ensureAlertPermissionsFromGesture = useCallback(async (askNotification: boolean) => {
+    await unlockAudio();
+    if (askNotification && getNotificationPermission() === 'default') {
+      const nextPerm = await requestNotificationPermission();
+      setNotificationPermission(nextPerm);
+    } else {
+      setNotificationPermission(getNotificationPermission());
+    }
+  }, []);
+
+  const pollDueReminders = useCallback(async () => {
+    try {
+      const resp = await getDueReminders();
+      setDueReminders(resp.due);
+      if (resp.newlyDue.length > 0) {
+        void playReminderChime();
+        showDueNotifications(resp.newlyDue, () => {
+          window.focus();
+        });
+      }
+    } catch {
+      // ignore if backend is unavailable
+    }
+  }, []);
 
   const refreshHealth = useCallback(async () => {
     try {
@@ -143,15 +203,71 @@ export const App: React.FC = () => {
         refreshConnection();
       });
     refreshHealth();
+    void pollDueReminders();
+
+    const now = Date.now();
+    let shouldCheckGreeting = messages.length === 0;
+    try {
+      const prevRaw = localStorage.getItem(LAST_ACTIVE_STORAGE_KEY);
+      if (prevRaw) {
+        const prevTs = Number(prevRaw);
+        if (Number.isFinite(prevTs) && now - prevTs >= IDLE_GAP_MS) {
+          shouldCheckGreeting = true;
+        }
+      } else {
+        shouldCheckGreeting = true;
+      }
+      localStorage.setItem(LAST_ACTIVE_STORAGE_KEY, String(now));
+    } catch {
+      // ignore storage errors
+    }
+
+    if (shouldCheckGreeting) {
+      getGreeting()
+        .then((resp) => {
+          if (resp.greeting) {
+            setGreeting(resp.greeting);
+          }
+        })
+        .catch(() => {
+          // ignore if backend unavailable
+        });
+    }
   }, []);
 
   useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      void pollDueReminders();
+    }, DUE_POLL_INTERVAL_MS);
+
     const handleFocus = () => {
       void refreshConnection();
+      void pollDueReminders();
+      try {
+        localStorage.setItem(LAST_ACTIVE_STORAGE_KEY, String(Date.now()));
+      } catch {
+        // ignore storage errors
+      }
     };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        try {
+          localStorage.setItem(LAST_ACTIVE_STORAGE_KEY, String(Date.now()));
+        } catch {
+          // ignore
+        }
+      }
+    };
+
     window.addEventListener('focus', handleFocus);
-    return () => window.removeEventListener('focus', handleFocus);
-  }, [refreshConnection]);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [refreshConnection, pollDueReminders]);
 
   useEffect(() => {
     try {
@@ -196,6 +312,17 @@ export const App: React.FC = () => {
   };
 
   const handleSendMessage = async (text: string) => {
+    const shouldAskNotifications = !promptedAlertsRef.current;
+    promptedAlertsRef.current = true;
+    void ensureAlertPermissionsFromGesture(shouldAskNotifications);
+    setGreeting(null);
+
+    try {
+      localStorage.setItem(LAST_ACTIVE_STORAGE_KEY, String(Date.now()));
+    } catch {
+      // ignore
+    }
+
     const userMsg: UiMessage = {
       id: makeId(),
       role: 'user',
@@ -305,13 +432,27 @@ export const App: React.FC = () => {
 
             case 'tool_result': {
               setIsReadingOrTool(false);
+              const writtenFile = event.data.writtenFile;
               if (event.data.status === 'completed') {
                 setMemoryRefreshKey((k) => k + 1);
                 refreshHealth();
+                if (writtenFile) {
+                  triggerSettledOrb();
+                  if (writtenFile === 'REMINDERS.md') {
+                    void pollDueReminders();
+                  }
+                }
               }
               patchAssistant((m) => {
                 const existing = m.toolCalls ?? [];
                 const idx = existing.findIndex((t) => t.toolCallId === event.data.toolCallId);
+                const nextSavedFiles =
+                  event.data.status === 'completed' && writtenFile
+                    ? m.savedFiles?.includes(writtenFile)
+                      ? m.savedFiles
+                      : [...(m.savedFiles ?? []), writtenFile]
+                    : m.savedFiles;
+
                 if (idx >= 0) {
                   const updated = [...existing];
                   updated[idx] = {
@@ -319,10 +460,11 @@ export const App: React.FC = () => {
                     status: event.data.status,
                     result: event.data.result
                   };
-                  return { ...m, toolCalls: updated };
+                  return { ...m, toolCalls: updated, savedFiles: nextSavedFiles };
                 }
                 return {
                   ...m,
+                  savedFiles: nextSavedFiles,
                   toolCalls: [
                     ...existing,
                     {
@@ -458,6 +600,7 @@ export const App: React.FC = () => {
       setAttachedFile(null);
       setMemoryRefreshKey((k) => k + 1);
       refreshHealth();
+      triggerSettledOrb();
       setChatNotice(`Saved wrap-up to ${saved.file}`);
       setTimeout(() => setChatNotice(null), 4500);
     } catch (err) {
@@ -466,6 +609,31 @@ export const App: React.FC = () => {
     } finally {
       setIsWrappingUp(false);
     }
+  };
+
+  const handleOpenMemoryAt = (filePath: string) => {
+    setMemoryInitialPath(filePath);
+    setMemoryOpen(true);
+  };
+
+  const handleCompleteDueReminder = async (reminder: ScheduledReminder) => {
+    void ensureAlertPermissionsFromGesture(false);
+    await completeReminderDirect(reminder.rawLine);
+    setMemoryRefreshKey((k) => k + 1);
+    triggerSettledOrb();
+    await pollDueReminders();
+  };
+
+  const handleSnoozeDueReminder = async (reminder: ScheduledReminder) => {
+    void ensureAlertPermissionsFromGesture(false);
+    await snoozeReminderDirect(reminder.rawLine, 15);
+    setMemoryRefreshKey((k) => k + 1);
+    triggerSettledOrb();
+    await pollDueReminders();
+  };
+
+  const handleEnableAlerts = async () => {
+    await ensureAlertPermissionsFromGesture(true);
   };
 
   const handleConfirmTool = async (
@@ -491,7 +659,11 @@ export const App: React.FC = () => {
     ? 'reading'
     : isStreaming
       ? 'thinking'
-      : 'idle';
+      : orbSettled
+        ? 'settled'
+        : llmStatus !== null && !llmStatus.connected
+          ? 'sleepy'
+          : 'idle';
 
   const statusDotClass =
     llmStatus === null ? '' : llmStatus.connected ? 'connected' : 'disconnected';
@@ -500,7 +672,7 @@ export const App: React.FC = () => {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <MarimoOrb state={orbState} size={38} />
+          <MarimoOrb state={orbState} hasDue={dueReminders.length > 0} size={38} />
           <div className="brand-meta">
             <div className="brand-title-row">
               <span className="brand-title">Marimo</span>
@@ -531,7 +703,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             className="pill-btn"
-            onClick={() => setMemoryOpen(true)}
+            onClick={() => handleOpenMemoryAt('MEMORY.md')}
             title="Open Markdown memory drawer"
           >
             <BookOpen size={13} />
@@ -555,6 +727,9 @@ export const App: React.FC = () => {
         isStreaming={isStreaming}
         isWrappingUp={isWrappingUp}
         chatNotice={chatNotice}
+        greeting={greeting}
+        dueReminders={dueReminders}
+        notificationPermission={notificationPermission}
         estimatedContextTokens={estimatedContextTokens}
         contextLimitTokens={DEFAULT_CONTEXT_LIMIT}
         llmStatus={llmStatus}
@@ -562,21 +737,28 @@ export const App: React.FC = () => {
         attachedFile={attachedFile}
         onAttachFile={setAttachedFile}
         onSendMessage={handleSendMessage}
+        onResendMessage={handleSendMessage}
         onStopStreaming={handleStopStreaming}
         onNewChat={handleNewChat}
         onWrapUpChat={handleWrapUpChat}
         onConfirmTool={handleConfirmTool}
         onApplyPreset={handleApplyPreset}
         onRetryConnection={refreshConnection}
+        onOpenMemory={handleOpenMemoryAt}
+        onCompleteDueReminder={handleCompleteDueReminder}
+        onSnoozeDueReminder={handleSnoozeDueReminder}
+        onEnableAlerts={handleEnableAlerts}
+        onDismissGreeting={() => setGreeting(null)}
       />
 
       <MemoryDrawer
         open={memoryOpen}
-        initialPath="MEMORY.md"
+        initialPath={memoryInitialPath}
         refreshKey={memoryRefreshKey}
         onClose={() => {
           setMemoryOpen(false);
           refreshHealth();
+          void pollDueReminders();
         }}
       />
 

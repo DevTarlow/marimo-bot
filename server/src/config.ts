@@ -10,6 +10,7 @@ export const DATA_DIR = process.env.MARIMO_DATA_DIR
   : path.resolve(__dirname, '../../data');
 
 export const NOTES_DIR = path.join(DATA_DIR, 'notes');
+export const SKILLS_DIR = path.join(DATA_DIR, 'skills');
 export const SETTINGS_PATH = path.join(DATA_DIR, 'settings.json');
 export const MCP_CONFIG_PATH = path.join(DATA_DIR, 'mcp.json');
 

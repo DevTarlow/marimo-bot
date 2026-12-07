@@ -1,28 +1,35 @@
 import React from 'react';
 
-export type MarimoOrbState = 'idle' | 'thinking' | 'reading';
+export type MarimoOrbState = 'idle' | 'thinking' | 'reading' | 'settled' | 'sleepy';
 
 interface MarimoOrbProps {
   state: MarimoOrbState;
+  hasDue?: boolean;
   size?: number;
 }
 
-export const MarimoOrb: React.FC<MarimoOrbProps> = ({ state, size = 40 }) => {
+export const MarimoOrb: React.FC<MarimoOrbProps> = ({ state, hasDue = false, size = 40 }) => {
   const titleMap: Record<MarimoOrbState, string> = {
-    idle: 'Marimo is resting calmly',
+    idle: hasDue ? 'Marimo is resting (reminder due)' : 'Marimo is resting calmly',
     thinking: 'Marimo is thinking',
-    reading: 'Marimo is reading or using a tool'
+    reading: 'Marimo is reading or using a tool',
+    settled: 'Marimo saved your update',
+    sleepy: 'Marimo is sleepy (local model disconnected)'
   };
+
+  const pupilOffsetX = state === 'thinking' ? 24.4 : state === 'reading' ? 24.1 : 22.2;
+  const pupilOffsetY = state === 'thinking' ? 29.8 : state === 'reading' ? 30.8 : 30.4;
 
   return (
     <div
-      className={`marimo-orb ${state}`}
+      className={`marimo-orb ${state}${hasDue ? ' has-due' : ''}`}
       style={{ width: size, height: size }}
       title={titleMap[state]}
       aria-label={titleMap[state]}
     >
       <span className="marimo-ripple" aria-hidden="true" />
       <span className="marimo-aura" aria-hidden="true" />
+      {hasDue && <span className="marimo-due-dot" aria-hidden="true" />}
       <svg
         className="marimo-orb-svg"
         viewBox="0 0 64 64"
@@ -71,26 +78,37 @@ export const MarimoOrb: React.FC<MarimoOrbProps> = ({ state, size = 40 }) => {
           <ellipse cx="45.5" cy="38.5" rx="3.3" ry="1.9" fill="#C97E7B" opacity="0.82" />
 
           {/* Eyes */}
-          <g className="marimo-eye">
-            <circle cx="23.5" cy="32" r="4.5" fill="#172415" stroke="#F4F6EE" strokeWidth="1.1" />
-            <circle
-              cx={state === 'thinking' ? 24.4 : 22.2}
-              cy={state === 'thinking' ? 29.8 : 30.4}
-              r="1.6"
-              fill="#FFFFFF"
-            />
-            <circle cx="25.2" cy="33.5" r="0.8" fill="#FFFFFF" opacity="0.85" />
-          </g>
-          <g className="marimo-eye">
-            <circle cx="40.5" cy="32" r="4.5" fill="#172415" stroke="#F4F6EE" strokeWidth="1.1" />
-            <circle
-              cx={state === 'thinking' ? 41.4 : 39.2}
-              cy={state === 'thinking' ? 29.8 : 30.4}
-              r="1.6"
-              fill="#FFFFFF"
-            />
-            <circle cx="42.2" cy="33.5" r="0.8" fill="#FFFFFF" opacity="0.85" />
-          </g>
+          {state === 'sleepy' ? (
+            <>
+              <path
+                d="M19.5 32.5 Q23.5 35 27.5 32.5"
+                fill="none"
+                stroke="#172415"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+              />
+              <path
+                d="M36.5 32.5 Q40.5 35 44.5 32.5"
+                fill="none"
+                stroke="#172415"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+              />
+            </>
+          ) : (
+            <>
+              <g className="marimo-eye">
+                <circle cx="23.5" cy="32" r="4.5" fill="#172415" stroke="#F4F6EE" strokeWidth="1.1" />
+                <circle cx={pupilOffsetX} cy={pupilOffsetY} r="1.6" fill="#FFFFFF" />
+                <circle cx="25.2" cy="33.5" r="0.8" fill="#FFFFFF" opacity="0.85" />
+              </g>
+              <g className="marimo-eye">
+                <circle cx="40.5" cy="32" r="4.5" fill="#172415" stroke="#F4F6EE" strokeWidth="1.1" />
+                <circle cx={pupilOffsetX + 17} cy={pupilOffsetY} r="1.6" fill="#FFFFFF" />
+                <circle cx="42.2" cy="33.5" r="0.8" fill="#FFFFFF" opacity="0.85" />
+              </g>
+            </>
+          )}
 
           {/* Mouth adapts subtly by state */}
           {state === 'thinking' ? (
@@ -103,6 +121,8 @@ export const MarimoOrb: React.FC<MarimoOrbProps> = ({ state, size = 40 }) => {
               strokeWidth="1.6"
               strokeLinecap="round"
             />
+          ) : state === 'sleepy' ? (
+            <ellipse cx="32" cy="40.5" rx="2.1" ry="1.4" fill="#9E5659" stroke="#1E3518" strokeWidth="0.9" />
           ) : (
             <path
               d="M28 38.5 Q32 44.5 36 38.5 Z"
@@ -113,8 +133,8 @@ export const MarimoOrb: React.FC<MarimoOrbProps> = ({ state, size = 40 }) => {
             />
           )}
 
-          {/* Tiny ambient sparkle when thinking or reading */}
-          {state !== 'idle' && (
+          {/* Tiny ambient sparkle when thinking, reading, or settled */}
+          {(state === 'thinking' || state === 'reading' || state === 'settled') && (
             <path
               d="M52 10 L53 12.5 L55.5 13.5 L53 14.5 L52 17 L51 14.5 L48.5 13.5 L51 12.5 Z"
               fill="#7CB368"

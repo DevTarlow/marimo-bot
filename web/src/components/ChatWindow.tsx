@@ -1,16 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bell,
   BookmarkCheck,
   Check,
+  Clock,
   Copy,
   FileText,
   MessageSquarePlus,
   RefreshCw,
+  RotateCcw,
   Send,
   Square,
-  Wrench
+  Wrench,
+  X
 } from 'lucide-react';
-import type { AttachedTextFile, LlmStatus } from '../lib/api';
+import type { AttachedTextFile, LlmStatus, ScheduledReminder } from '../lib/api';
 import { AttachTextFileButton, AttachmentPill, readValidatedTextFile } from './FileDropZone';
 import { MarimoOrb } from './MarimoOrb';
 
@@ -32,6 +36,7 @@ export interface UiMessage {
   thinking?: string;
   attachmentName?: string;
   toolCalls?: ToolCallCardItem[];
+  savedFiles?: string[];
 }
 
 interface ChatWindowProps {
@@ -39,6 +44,9 @@ interface ChatWindowProps {
   isStreaming: boolean;
   isWrappingUp: boolean;
   chatNotice: string | null;
+  greeting: string | null;
+  dueReminders: ScheduledReminder[];
+  notificationPermission: NotificationPermission | 'unsupported';
   estimatedContextTokens: number;
   contextLimitTokens: number;
   llmStatus: LlmStatus | null;
@@ -46,6 +54,7 @@ interface ChatWindowProps {
   attachedFile: AttachedTextFile | null;
   onAttachFile: (file: AttachedTextFile | null) => void;
   onSendMessage: (text: string) => void;
+  onResendMessage: (text: string) => void;
   onStopStreaming: () => void;
   onNewChat: () => void;
   onWrapUpChat: () => void;
@@ -57,6 +66,11 @@ interface ChatWindowProps {
   ) => void;
   onApplyPreset: (endpoint: string) => Promise<void>;
   onRetryConnection: () => void;
+  onOpenMemory: (filePath: string) => void;
+  onCompleteDueReminder: (reminder: ScheduledReminder) => Promise<void>;
+  onSnoozeDueReminder: (reminder: ScheduledReminder) => Promise<void>;
+  onEnableAlerts: () => Promise<void>;
+  onDismissGreeting: () => void;
 }
 
 function formatTokenCount(tokens: number): string {
@@ -133,6 +147,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   isStreaming,
   isWrappingUp,
   chatNotice,
+  greeting,
+  dueReminders,
+  notificationPermission,
   estimatedContextTokens,
   contextLimitTokens,
   llmStatus,
@@ -140,17 +157,25 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   attachedFile,
   onAttachFile,
   onSendMessage,
+  onResendMessage,
   onStopStreaming,
   onNewChat,
   onWrapUpChat,
   onConfirmTool,
   onApplyPreset,
-  onRetryConnection
+  onRetryConnection,
+  onOpenMemory,
+  onCompleteDueReminder,
+  onSnoozeDueReminder,
+  onEnableAlerts,
+  onDismissGreeting
 }) => {
   const [draft, setDraft] = useState('');
   const [dragActive, setDragActive] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [busyReminderId, setBusyReminderId] = useState<string | null>(null);
 
   const feedRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -216,6 +241,28 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     }
   };
 
+  const handleCopyMessage = async (msgId: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsgId(msgId);
+      setTimeout(() => setCopiedMsgId((prev) => (prev === msgId ? null : prev)), 1500);
+    } catch {
+      // ignore clipboard permissions error
+    }
+  };
+
+  const handleReminderAction = async (
+    reminder: ScheduledReminder,
+    action: (item: ScheduledReminder) => Promise<void>
+  ) => {
+    setBusyReminderId(reminder.id);
+    try {
+      await action(reminder);
+    } finally {
+      setBusyReminderId((prev) => (prev === reminder.id ? null : prev));
+    }
+  };
+
   const isDisconnected = llmStatus !== null && !llmStatus.connected;
 
   return (
@@ -237,6 +284,69 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       onDrop={handleDrop}
     >
       <div className="chat-feed" ref={feedRef}>
+        {dueReminders.length > 0 && (
+          <div className="due-banner" role="region" aria-label="Due reminders">
+            <div className="due-banner-head">
+              <span className="due-banner-title">
+                <Bell size={13} />
+                {dueReminders.length === 1
+                  ? 'Reminder due'
+                  : `${dueReminders.length} reminders due`}
+              </span>
+              {notificationPermission === 'default' && (
+                <button type="button" className="mini-action-btn" onClick={onEnableAlerts}>
+                  Enable alerts
+                </button>
+              )}
+            </div>
+            <div className="due-banner-list">
+              {dueReminders.map((item) => (
+                <div key={item.id} className="due-banner-item">
+                  <div className="due-banner-item-text">
+                    <span>{item.task}</span>
+                    <span className="due-banner-time">{item.dueLabel}</span>
+                  </div>
+                  <div className="due-banner-actions">
+                    <button
+                      type="button"
+                      className="mini-action-btn"
+                      disabled={busyReminderId === item.id}
+                      onClick={() => handleReminderAction(item, onCompleteDueReminder)}
+                    >
+                      <Check size={11} />
+                      Done
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-action-btn"
+                      disabled={busyReminderId === item.id}
+                      onClick={() => handleReminderAction(item, onSnoozeDueReminder)}
+                    >
+                      <Clock size={11} />
+                      Snooze 15m
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {greeting && (
+          <div className="greeting-banner">
+            <span>{greeting}</span>
+            <button
+              type="button"
+              className="greeting-dismiss"
+              onClick={onDismissGreeting}
+              aria-label="Dismiss greeting"
+              title="Dismiss"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
+
         {isDisconnected && (
           <div className="setup-card">
             <div className="setup-header">
@@ -496,6 +606,49 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             {(msg.content.length > 0 || (msg.role === 'assistant' && isStreaming && !msg.toolCalls?.length)) && (
               <div className="msg-bubble">{msg.content || '...'}</div>
             )}
+
+            {(msg.content.length > 0 || (msg.savedFiles && msg.savedFiles.length > 0)) &&
+              !(msg.role === 'assistant' && isStreaming) && (
+                <div className="msg-meta-actions">
+                  {msg.savedFiles &&
+                    msg.savedFiles.map((filePath) => (
+                      <button
+                        key={filePath}
+                        type="button"
+                        className="msg-action-link"
+                        onClick={() => onOpenMemory(filePath)}
+                        title={`Open data/${filePath}`}
+                      >
+                        {msg.savedFiles!.length === 1 ? 'Saved →' : `Saved (${filePath}) →`}
+                      </button>
+                    ))}
+                  {msg.content.length > 0 && (
+                    <button
+                      type="button"
+                      className="msg-action-btn"
+                      onClick={() => handleCopyMessage(msg.id, msg.content)}
+                      title="Copy message"
+                      aria-label="Copy message"
+                    >
+                      {copiedMsgId === msg.id ? <Check size={11} /> : <Copy size={11} />}
+                      {copiedMsgId === msg.id ? 'Copied' : 'Copy'}
+                    </button>
+                  )}
+                  {msg.role === 'user' && msg.content.length > 0 && (
+                    <button
+                      type="button"
+                      className="msg-action-btn"
+                      disabled={isStreaming}
+                      onClick={() => onResendMessage(msg.content)}
+                      title="Resend this prompt"
+                      aria-label="Resend prompt"
+                    >
+                      <RotateCcw size={11} />
+                      Resend
+                    </button>
+                  )}
+                </div>
+              )}
           </div>
         ))}
       </div>

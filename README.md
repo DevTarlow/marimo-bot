@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./marimo-logo.png" alt="Marimo Bot logo" width="160" />
+</p>
+
 # Marimo Bot (MiniCPM Edition) v0.1
 
 > **Note:** This project is under active development and changing rapidly. Building in public.
@@ -6,8 +10,15 @@ A calm, 100% local-first desktop companion tuned for **OpenBMB `MiniCPM5-15B-A2.
 
 - **Zero cloud:** No cloud API keys, no telemetry, no token-cost meters.
 - **Plain Markdown memory:** `data/SOUL.md`, `data/MEMORY.md`, `data/REMINDERS.md`, and `data/notes/YYYY-MM-DD.md`.
-- **Minimal MCP client:** Supports `tools/list` and `tools/call` over `stdio` and Streamable HTTP, with per-tool checkboxes and `Allow` / `Deny` confirmation cards.
-- **Tauri-ready:** Static Vite SPA (`web/dist/`) + pure JS/TS Node sidecar (`server/`).
+- **Minimal MCP client:** Supports `tools/list` and `tools/call` over `stdio` and Streamable HTTP, with per-tool checkboxes and `Allow` / `Always allow` / `Deny` confirmation cards.
+- **Sidecar-friendly layout:** Static Vite SPA (`web/dist/`) plus a pure JS/TS Node server (`server/`) that honors `MARIMO_DATA_DIR` for a Tauri v2 sidecar.
+
+## Requirements
+
+- Node.js `^20.19.0` or `>=22.12.0` (the range Vite 8 supports).
+- A local OpenAI-compatible model server. The default endpoint is `http://127.0.0.1:8080/v1`; the llama.cpp command below is sized for a 12 GB GPU.
+
+No cloud account or API key is required.
 
 ---
 
@@ -46,6 +57,31 @@ Toggle the **Thinking** pill in the top bar anytime. By default, Marimo sends Op
 
 ---
 
+## Configuration
+
+| Variable or file | Default | Meaning |
+|---|---|---|
+| `HOST` | `127.0.0.1` | Address the server binds to. |
+| `PORT` | `3456` | Server port. |
+| `MARIMO_DATA_DIR` | `data/` at the repo root | Directory for memory, notes, and config. A relative value resolves from the process working directory. |
+| `VITE_API_URL` | `http://127.0.0.1:3456` | Base URL the web app calls. Read when Vite starts or builds. |
+| `data/settings.json` | generated defaults | Endpoint, model ID, default thinking mode, sampling overrides, theme. |
+| `data/mcp.json` | `{"servers":[]}` | MCP servers, enabled tools, and confirmation overrides. |
+
+## Data and state
+
+Everything the bot knows lives in `data/`:
+
+- `SOUL.md`: system persona and behavior rules.
+- `MEMORY.md`: pinned facts.
+- `REMINDERS.md`: Markdown checklist.
+- `notes/YYYY-MM-DD.md`: daily notes, one file per day.
+- `settings.json` and `mcp.json`: app and MCP config.
+
+`data/*` is gitignored except `data/mcp.example.json`. Chat history is stored in the browser under the `marimo.chat.history.v1` localStorage key; use **New chat** or **Wrap up & save note** above the composer to reset or summarize a thread into today's daily note. Delete a note or memory file to forget that item. Deleting all of `data/` resets the app: starter Markdown and default JSON regenerate, but notes, pinned facts, and MCP setup are gone.
+
+---
+
 ## Install as a Standalone Desktop Window (PWA)
 
 1. Open `http://127.0.0.1:5173` in Chrome, Edge, or Brave.
@@ -58,18 +94,39 @@ Toggle the **Thinking** pill in the top bar anytime. By default, Marimo sends Op
 
 You can add MCP servers in **Settings -> MCP Servers & Tool Filter**, or copy `data/mcp.example.json` to `data/mcp.json` and restart or click **Refresh**.
 
-- New MCP servers default to `requireConfirm: true`, pausing tool execution in chat until you click **Allow** or **Deny**.
+- New MCP servers default to `requireConfirm: true`, pausing tool execution in chat until you click **Allow**, **Always allow** (saved per tool in `data/mcp.json`), or **Deny**. You can also toggle **Ask** / **Auto-allow** per tool in Settings.
 - Use the per-tool checkboxes in Settings to keep total active tools under ~10 so small local models pick tools accurately.
 
 ---
 
-## Scripts & Tauri v2 Readiness
+## Scripts and packaging
 
 ```bash
 npm run typecheck   # Typecheck server/ and web/
 npm run build       # Build server/dist/ and static web/dist/
-npm run start       # Run compiled server (node server/dist/index.js)
+npm run start       # Run the compiled API (node server/dist/index.js)
 ```
+
+`npm run start` does not serve the web build. Preview the built SPA with `npm --workspace=web run preview`, or serve `web/dist/` from any static host.
 
 - `web/` builds strictly to static files in `web/dist/` and routes all backend requests through `web/src/lib/api.ts` (`VITE_API_URL`, default `http://127.0.0.1:3456`).
 - `server/` uses zero native C++ addons and honors `MARIMO_DATA_DIR` for custom app-data paths when bundled as a Tauri v2 sidecar.
+
+## Checks
+
+```bash
+npm run typecheck
+npm run build
+```
+
+There is no test or lint script in `package.json` yet.
+
+## Known limits
+
+- One attachment per message, 100 KB max, plain text only (`.txt`, `.md`, `.markdown`, `.json`, `.csv`, `.tsv`, `.log`, `.yaml`, `.yml`). Binary files are rejected.
+- A chat turn stops after 8 tool rounds.
+- The context meter estimates tokens against 16384 and does not trim history. Long chats can exceed the model's context window.
+- MCP connection attempts time out after 10 seconds. New MCP servers default to asking for confirmation before each tool runs.
+- The API has no authentication and accepts any CORS origin. Keep `HOST` on `127.0.0.1`.
+- The web app has a PWA manifest but no service worker, so the shell is not cached offline.
+- Vite falls back to another port when 5173 is busy (`strictPort: false`).

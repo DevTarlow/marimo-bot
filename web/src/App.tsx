@@ -1,5 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Brain, ListChecks, NotebookPen, Settings, Sprout } from 'lucide-react';
+import {
+  BookOpen,
+  Brain,
+  ChevronDown,
+  ListChecks,
+  NotebookPen,
+  Settings,
+  Sprout
+} from 'lucide-react';
 import { ChatWindow, type ToolCallCardItem, type UiMessage } from './components/ChatWindow';
 import { MarimoOrb, type MarimoOrbState } from './components/MarimoOrb';
 import { MemoryDrawer, todayNotePath } from './components/MemoryDrawer';
@@ -125,6 +133,7 @@ export const App: React.FC = () => {
   const [memoryRefreshKey, setMemoryRefreshKey] = useState(0);
 
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memoryMenuOpen, setMemoryMenuOpen] = useState(false);
   const [memoryInitialPath, setMemoryInitialPath] = useState('MEMORY.md');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [orbSettled, setOrbSettled] = useState(false);
@@ -143,6 +152,7 @@ export const App: React.FC = () => {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const settingsLoadedRef = useRef(false);
+  const memoryMenuRef = useRef<HTMLDivElement | null>(null);
 
   const triggerSettledOrb = useCallback(() => {
     setOrbSettled(true);
@@ -351,6 +361,29 @@ export const App: React.FC = () => {
       // ignore quota/storage errors
     }
   }, [messages]);
+
+  useEffect(() => {
+    if (!memoryMenuOpen) return;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (memoryMenuRef.current && !memoryMenuRef.current.contains(e.target as Node)) {
+        setMemoryMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMemoryMenuOpen(false);
+      }
+    };
+
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [memoryMenuOpen]);
 
   useEffect(() => {
     document.documentElement.setAttribute(
@@ -683,6 +716,7 @@ export const App: React.FC = () => {
   };
 
   const handleOpenMemoryAt = (filePath: string) => {
+    setMemoryMenuOpen(false);
     setMemoryInitialPath(filePath);
     setMemoryOpen(true);
   };
@@ -766,50 +800,69 @@ export const App: React.FC = () => {
             className={`pill-btn ${settings.enableThinking ? 'active' : ''}`}
             onClick={handleToggleThinking}
             title="Toggle MiniCPM5 thinking mode"
-            aria-label="Toggle thinking mode"
           >
             <Brain size={13} />
-            <span className="thinking-label">Thinking</span>
+            Thinking
           </button>
 
-          <div className="topbar-nav-group" role="group" aria-label="Memory sections">
+          <div className="memory-menu-wrap" ref={memoryMenuRef}>
             <button
               type="button"
-              className={`icon-btn ${memoryOpen && memoryInitialPath === 'SOUL.md' ? 'active' : ''}`}
-              onClick={() => handleOpenMemoryAt('SOUL.md')}
-              title="Soul (SOUL.md)"
-              aria-label="Open Soul"
+              className={`pill-btn ${memoryOpen || memoryMenuOpen ? 'active' : ''}`}
+              onClick={() => setMemoryMenuOpen((v) => !v)}
+              aria-haspopup="menu"
+              aria-expanded={memoryMenuOpen}
+              title="Open Soul, Memory, Reminders, or Notes"
             >
-              <Sprout size={15} />
+              <BookOpen size={13} />
+              Memory
+              {dueReminders.length > 0 && <span className="menu-due-dot" aria-hidden="true" />}
+              <ChevronDown size={12} />
             </button>
-            <button
-              type="button"
-              className={`icon-btn ${memoryOpen && memoryInitialPath === 'MEMORY.md' ? 'active' : ''}`}
-              onClick={() => handleOpenMemoryAt('MEMORY.md')}
-              title="Memory (MEMORY.md)"
-              aria-label="Open Memory"
-            >
-              <BookOpen size={15} />
-            </button>
-            <button
-              type="button"
-              className={`icon-btn ${memoryOpen && memoryInitialPath === 'REMINDERS.md' ? 'active' : ''}`}
-              onClick={() => handleOpenMemoryAt('REMINDERS.md')}
-              title="Reminders (REMINDERS.md)"
-              aria-label="Open Reminders"
-            >
-              <ListChecks size={15} />
-              {dueReminders.length > 0 && <span className="nav-due-dot" aria-hidden="true" />}
-            </button>
-            <button
-              type="button"
-              className={`icon-btn ${memoryOpen && memoryInitialPath === todayNotePath() ? 'active' : ''}`}
-              onClick={() => handleOpenMemoryAt(todayNotePath())}
-              title="Today's notes"
-              aria-label="Open today's notes"
-            >
-              <NotebookPen size={15} />
-            </button>
+
+            {memoryMenuOpen && (
+              <div className="memory-menu" role="menu" aria-label="Memory sections">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="memory-menu-item"
+                  onClick={() => handleOpenMemoryAt('SOUL.md')}
+                >
+                  <Sprout size={14} />
+                  <span>Soul</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="memory-menu-item"
+                  onClick={() => handleOpenMemoryAt('MEMORY.md')}
+                >
+                  <BookOpen size={14} />
+                  <span>Memory</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="memory-menu-item"
+                  onClick={() => handleOpenMemoryAt('REMINDERS.md')}
+                >
+                  <ListChecks size={14} />
+                  <span>Reminders</span>
+                  {dueReminders.length > 0 && (
+                    <span className="memory-menu-badge">{dueReminders.length}</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="memory-menu-item"
+                  onClick={() => handleOpenMemoryAt(todayNotePath())}
+                >
+                  <NotebookPen size={14} />
+                  <span>Today&apos;s notes</span>
+                </button>
+              </div>
+            )}
           </div>
 
           <button

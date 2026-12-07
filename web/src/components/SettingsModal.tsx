@@ -229,6 +229,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     updateMcpServers(next);
   };
 
+  const handleToggleToolConfirm = (serverId: string, toolName: string, requireConfirm: boolean) => {
+    if (!mcpState) return;
+    const next = mcpState.config.servers.map((s) => {
+      if (s.id !== serverId) return s;
+      return {
+        ...s,
+        toolConfirmOverrides: {
+          ...(s.toolConfirmOverrides ?? {}),
+          [toolName]: requireConfirm
+        }
+      };
+    });
+    updateMcpServers(next);
+  };
+
   const handleRemoveServer = (serverId: string) => {
     if (!mcpState) return;
     const next = mcpState.config.servers.filter((s) => s.id !== serverId);
@@ -262,7 +277,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               .split(/\s+/)
               .filter(Boolean),
             env: parseKeyValueLines(newEnv),
-            enabledTools: {}
+            enabledTools: {},
+            toolConfirmOverrides: {}
           }
         : {
             id: uniqueId,
@@ -272,7 +288,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             transport: 'http',
             url: newUrl.trim(),
             headers: parseKeyValueLines(newHeaders),
-            enabledTools: {}
+            enabledTools: {},
+            toolConfirmOverrides: {}
           };
 
     await updateMcpServers([...mcpState.config.servers, server]);
@@ -688,21 +705,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {srv.error && <div className="inline-error">{srv.error}</div>}
 
                 {srv.enabled && srv.connected && srv.tools.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 4 }}>
-                    <span className="muted-note">Enabled tools ({srv.tools.filter((t) => t.enabled).length}/{srv.tools.length}):</span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 4 }}>
+                    <span className="muted-note">
+                      Enabled tools ({srv.tools.filter((t) => t.enabled).length}/{srv.tools.length}):
+                    </span>
                     {srv.tools.map((tool) => (
-                      <label key={tool.name} className="checkbox-row">
-                        <input
-                          type="checkbox"
-                          checked={tool.enabled}
-                          disabled={mcpBusy}
-                          onChange={(e) => handleToggleTool(srv.id, tool.name, e.target.checked)}
-                        />
-                        <span>
-                          <code>{tool.name}</code>
-                          {tool.description ? ` — ${tool.description}` : ''}
-                        </span>
-                      </label>
+                      <div key={tool.name} className="mcp-tool-row">
+                        <label className="checkbox-row" style={{ flex: 1, minWidth: 0 }}>
+                          <input
+                            type="checkbox"
+                            checked={tool.enabled}
+                            disabled={mcpBusy}
+                            onChange={(e) => handleToggleTool(srv.id, tool.name, e.target.checked)}
+                          />
+                          <span style={{ minWidth: 0 }}>
+                            <code>{tool.name}</code>
+                            {tool.description ? ` — ${tool.description}` : ''}
+                          </span>
+                        </label>
+                        {tool.enabled && (
+                          <button
+                            type="button"
+                            className={`mini-action-btn ${tool.requireConfirm ? '' : 'auto-allowed'}`}
+                            disabled={mcpBusy}
+                            onClick={() =>
+                              handleToggleToolConfirm(srv.id, tool.name, !tool.requireConfirm)
+                            }
+                            title={
+                              tool.requireConfirm
+                                ? 'Prompts before running. Click to always allow.'
+                                : 'Always allowed. Click to require confirmation.'
+                            }
+                          >
+                            {tool.requireConfirm ? 'Ask' : 'Auto-allow'}
+                          </button>
+                        )}
+                      </div>
                     ))}
                   </div>
                 )}

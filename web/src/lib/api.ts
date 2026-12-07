@@ -30,6 +30,7 @@ export interface HealthInfo {
   activeToolCount: number;
   builtinToolCount: number;
   mcpToolCount: number;
+  promptOverheadTokens?: number;
 }
 
 export interface MemoryFileEntry {
@@ -50,6 +51,7 @@ export interface McpServerConfig {
   url?: string;
   headers?: Record<string, string>;
   enabledTools: Record<string, boolean>;
+  toolConfirmOverrides?: Record<string, boolean>;
 }
 
 export interface DiscoveredMcpTool {
@@ -57,6 +59,7 @@ export interface DiscoveredMcpTool {
   description: string;
   inputSchema: Record<string, unknown>;
   enabled: boolean;
+  requireConfirm: boolean;
 }
 
 export interface McpServerStatus {
@@ -98,6 +101,7 @@ export type ChatStreamEvent =
         runId: string;
         toolCallId: string;
         toolName: string;
+        originalToolName?: string;
         serverId?: string;
         serverName?: string;
         arguments: Record<string, unknown>;
@@ -198,12 +202,38 @@ export function refreshMcp(): Promise<McpStateResponse> {
 export function confirmToolCall(
   runId: string,
   toolCallId: string,
-  approved: boolean
+  approved: boolean,
+  alwaysAllow = false
 ): Promise<{ ok: boolean }> {
   return requestJson<{ ok: boolean }>('/api/chat/confirm', {
     method: 'POST',
-    body: JSON.stringify({ runId, toolCallId, approved })
+    body: JSON.stringify({ runId, toolCallId, approved, alwaysAllow })
   });
+}
+
+export async function abortChatRun(runId: string): Promise<void> {
+  try {
+    await fetch(`${BASE_URL}/api/chat/abort`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ runId }),
+      keepalive: true
+    });
+  } catch {
+    // ignore network error during abort
+  }
+}
+
+export function wrapUpChat(
+  messages: ChatTurnMessage[]
+): Promise<{ ok: boolean; file: string; entry: string; summary: string }> {
+  return requestJson<{ ok: boolean; file: string; entry: string; summary: string }>(
+    '/api/chat/wrap-up',
+    {
+      method: 'POST',
+      body: JSON.stringify({ messages })
+    }
+  );
 }
 
 export async function streamChat(

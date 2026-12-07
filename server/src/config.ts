@@ -42,6 +42,7 @@ export interface McpServerConfig {
   url?: string;
   headers?: Record<string, string>;
   enabledTools: Record<string, boolean>;
+  toolConfirmOverrides: Record<string, boolean>;
 }
 
 export interface McpConfig {
@@ -135,6 +136,15 @@ export function sanitizeMcpConfig(raw: Partial<McpConfig>): McpConfig {
         }
       }
 
+      const toolConfirmOverrides: Record<string, boolean> = {};
+      if (s.toolConfirmOverrides && typeof s.toolConfirmOverrides === 'object') {
+        for (const [k, v] of Object.entries(s.toolConfirmOverrides)) {
+          if (typeof v === 'boolean') {
+            toolConfirmOverrides[k] = v;
+          }
+        }
+      }
+
       const env: Record<string, string> | undefined =
         s.env && typeof s.env === 'object'
           ? Object.fromEntries(
@@ -164,7 +174,8 @@ export function sanitizeMcpConfig(raw: Partial<McpConfig>): McpConfig {
         env,
         url: typeof s.url === 'string' ? s.url.trim() : undefined,
         headers,
-        enabledTools
+        enabledTools,
+        toolConfirmOverrides
       };
     });
 
@@ -222,4 +233,23 @@ export async function saveMcpConfig(next: Partial<McpConfig>): Promise<McpConfig
   const sanitized = sanitizeMcpConfig(next);
   await writeJsonAtomic(MCP_CONFIG_PATH, sanitized);
   return sanitized;
+}
+
+export async function setMcpToolConfirmOverride(
+  serverId: string,
+  toolName: string,
+  requireConfirm: boolean
+): Promise<McpConfig> {
+  const current = await loadMcpConfig();
+  const nextServers = current.servers.map((server) => {
+    if (server.id !== serverId) return server;
+    return {
+      ...server,
+      toolConfirmOverrides: {
+        ...server.toolConfirmOverrides,
+        [toolName]: requireConfirm
+      }
+    };
+  });
+  return saveMcpConfig({ servers: nextServers });
 }

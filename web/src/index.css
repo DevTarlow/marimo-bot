@@ -603,6 +603,44 @@ select {
   font-weight: 600;
 }
 
+.tool-card-collapsible {
+  padding: 7px 11px;
+}
+
+.tool-card-collapsible > summary.tool-card-head {
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.tool-card-collapsible > summary.tool-card-head::-webkit-details-marker {
+  display: none;
+}
+
+.tool-card-collapsible > summary.tool-card-head .tool-source::after {
+  content: ' ▾';
+  opacity: 0.7;
+}
+
+.tool-card-collapsible[open] > summary.tool-card-head .tool-source::after {
+  content: ' ▴';
+}
+
+.tool-details-body {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tool-detail-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 .tool-source {
   font-size: 11px;
   color: var(--text-muted);
@@ -619,10 +657,12 @@ select {
   font-size: 11px;
   overflow-x: auto;
   white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .tool-confirm-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -697,6 +737,83 @@ select {
   background: var(--danger-soft);
   border-radius: 8px;
   padding: 6px 10px;
+}
+
+.inline-notice {
+  font-size: 12px;
+  color: var(--moss);
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.composer-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.composer-meta-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.context-meter {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.context-meter.warn {
+  color: var(--warn);
+}
+
+.context-meter.danger {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.mini-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mini-action-btn:hover:not(:disabled) {
+  border-color: var(--moss-bright);
+  color: var(--text);
+}
+
+.mini-action-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.mini-action-btn.auto-allowed {
+  background: var(--moss-soft);
+  border-color: var(--moss);
+  color: var(--moss);
+}
+
+.mcp-tool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .composer-box {

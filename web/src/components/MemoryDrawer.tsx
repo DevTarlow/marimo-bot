@@ -9,6 +9,7 @@ import {
 
 interface MemoryDrawerProps {
   open: boolean;
+  refreshKey?: number;
   onClose: () => void;
 }
 
@@ -20,36 +21,58 @@ function todayNotePath(): string {
   return `notes/${y}-${m}-${d}.md`;
 }
 
-export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({ open, onClose }) => {
+export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({ open, refreshKey = 0, onClose }) => {
   const [files, setFiles] = useState<MemoryFileEntry[]>([]);
   const [activePath, setActivePath] = useState('MEMORY.md');
   const [content, setContent] = useState('');
+  const [loadedContent, setLoadedContent] = useState('');
+  const [diskChanged, setDiskChanged] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadListAndFile = async (targetPath: string) => {
-    setLoading(true);
+  const isDirty = content !== loadedContent;
+
+  const loadListAndFile = async (targetPath: string, background = false) => {
+    if (!background) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const list = await getMemoryList();
       setFiles(list.files);
       const fileData = await getMemoryFile(targetPath);
       setActivePath(targetPath);
-      setContent(fileData.content);
+      if (background && isDirty) {
+        if (fileData.content !== loadedContent) {
+          setDiskChanged(true);
+        }
+      } else {
+        setContent(fileData.content);
+        setLoadedContent(fileData.content);
+        setDiskChanged(false);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (!background) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     if (open) {
-      loadListAndFile(activePath);
+      loadListAndFile(activePath, false);
     }
   }, [open]);
+
+  useEffect(() => {
+    if (open && refreshKey > 0) {
+      loadListAndFile(activePath, true);
+    }
+  }, [refreshKey]);
 
   if (!open) return null;
 
@@ -57,10 +80,12 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({ open, onClose }) => 
     setLoading(true);
     setError(null);
     setSavedNotice(false);
+    setDiskChanged(false);
     try {
       const data = await getMemoryFile(filePath);
       setActivePath(filePath);
       setContent(data.content);
+      setLoadedContent(data.content);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -87,6 +112,8 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({ open, onClose }) => 
       await saveMemoryFile(activePath, content);
       const list = await getMemoryList();
       setFiles(list.files);
+      setLoadedContent(content);
+      setDiskChanged(false);
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 1800);
     } catch (err) {
@@ -130,6 +157,18 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({ open, onClose }) => 
           </div>
 
           {error && <div className="inline-error">{error}</div>}
+          {diskChanged && (
+            <div className="inline-notice" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span>Updated by Marimo on disk while you had unsaved edits.</span>
+              <button
+                type="button"
+                className="mini-action-btn"
+                onClick={() => loadListAndFile(activePath, false)}
+              >
+                Reload
+              </button>
+            </div>
+          )}
 
           <div className="field-group" style={{ flex: 1 }}>
             <label>{activePath}</label>

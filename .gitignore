@@ -4,9 +4,10 @@ server/dist/
 web/dist/
 .DS_Store
 *.log
+*.tmp
+.env
+.env.*
 
 # Runtime local data (preserve example templates)
-data/*.md
-data/notes/
-data/settings.json
-data/mcp.json
+data/*
+!data/mcp.example.json

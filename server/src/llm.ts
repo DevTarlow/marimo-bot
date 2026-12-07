@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { Response } from 'express';
 import { normalizeEndpoint, type AppSettings, type McpConfig } from './config.js';
 import type { McpManager } from './mcp.js';
-import { buildSystemPrompt } from './memory.js';
+import { buildSystemPrompt, appendDailyNote } from './memory.js';
 import { getActiveTools, toOpenAiTools, type UnifiedTool } from './tools.js';
 
 export const MAX_ATTACHMENT_BYTES = 102_400; // 100 KB
@@ -32,22 +32,65 @@ export interface LlmStatus {
 }
 
 interface PendingDecision {
+  serverId?: string;
+  originalToolName: string;
   resolve: (approved: boolean) => void;
   reject: (err: Error) => void;
 }
 
+interface ActiveRun {
+  abortController: AbortController;
+  toolMap: Map<string, UnifiedTool>;
+}
+
 const pendingConfirmations = new Map<string, PendingDecision>();
+const activeRuns = new Map<string, ActiveRun>();
 
 function confirmKey(runId: string, toolCallId: string): string {
   return `${runId}:${toolCallId}`;
 }
 
-export function resolveToolConfirmation(runId: string, toolCallId: string, approved: boolean): boolean {
+export function getPendingToolTarget(
+  runId: string,
+  toolCallId: string
+): { serverId?: string; originalToolName: string } | null {
+  const entry = pendingConfirmations.get(confirmKey(runId, toolCallId));
+  if (!entry) return null;
+  return { serverId: entry.serverId, originalToolName: entry.originalToolName };
+}
+
+export function resolveToolConfirmation(
+  runId: string,
+  toolCallId: string,
+  approved: boolean
+): { found: boolean; serverId?: string; originalToolName?: string } {
   const key = confirmKey(runId, toolCallId);
   const entry = pendingConfirmations.get(key);
-  if (!entry) return false;
+  if (!entry) return { found: false };
   pendingConfirmations.delete(key);
   entry.resolve(approved);
+  return {
+    found: true,
+    serverId: entry.serverId,
+    originalToolName: entry.originalToolName
+  };
+}
+
+export function allowToolForRun(runId: string, serverId: string, originalToolName: string): void {
+  const active = activeRuns.get(runId);
+  if (!active) return;
+  for (const tool of active.toolMap.values()) {
+    if (tool.serverId === serverId && (tool.originalName ?? tool.displayName) === originalToolName) {
+      tool.requireConfirm = false;
+    }
+  }
+}
+
+export function abortChatRun(runId: string): boolean {
+  const active = activeRuns.get(runId);
+  if (!active) return false;
+  active.abortController.abort();
+  cancelRunConfirmations(runId);
   return true;
 }
 
@@ -249,9 +292,10 @@ export async function runChatTurn(
   mcpManager: McpManager,
   mcpConfig: McpConfig,
   res: Response,
-  signal: AbortSignal
+  abortController: AbortController
 ): Promise<void> {
   const runId = crypto.randomUUID();
+  const signal = abortController.signal;
   const enableThinking =
     typeof input.enableThinking === 'boolean' ? input.enableThinking : settings.enableThinking;
 
@@ -259,6 +303,7 @@ export async function runChatTurn(
   const activeTools = getActiveTools(mcpManager, mcpConfig);
   const toolMap = new Map<string, UnifiedTool>(activeTools.map((t) => [t.name, t]));
   const openAiTools = toOpenAiTools(activeTools);
+  activeRuns.set(runId, { abortController, toolMap });
 
   const sanitizedMessages: OpenAiConversationMessage[] = [
     { role: 'system', content: systemPrompt }
@@ -456,16 +501,24 @@ export async function runChatTurn(
         }
 
         if (tool.requireConfirm) {
+          const originalToolName = tool.originalName ?? tool.displayName;
           writeSse(res, 'tool_confirm_required', {
             runId,
             toolCallId: call.id,
             toolName: tool.displayName,
+            originalToolName,
             serverId: tool.serverId,
             serverName: tool.serverName,
             arguments: parsedArgs
           });
 
-          const approved = await waitForConfirmation(runId, call.id, signal);
+          const approved = await waitForConfirmation(
+            runId,
+            call.id,
+            tool.serverId,
+            originalToolName,
+            signal
+          );
           if (!approved) {
             const deniedMsg = 'Tool execution denied by user.';
             writeSse(res, 'tool_result', {
@@ -494,6 +547,7 @@ export async function runChatTurn(
 
         try {
           const resultText = await tool.execute(parsedArgs);
+          if (signal.aborted) return;
           writeSse(res, 'tool_result', {
             toolCallId: call.id,
             toolName: tool.displayName,
@@ -507,6 +561,7 @@ export async function runChatTurn(
             content: resultText
           });
         } catch (err) {
+          if (signal.aborted) return;
           const errText = err instanceof Error ? err.message : String(err);
           writeSse(res, 'tool_result', {
             toolCallId: call.id,
@@ -531,11 +586,18 @@ export async function runChatTurn(
     writeSse(res, 'error', { message });
     writeSse(res, 'done', { runId });
   } finally {
+    activeRuns.delete(runId);
     cancelRunConfirmations(runId);
   }
 }
 
-function waitForConfirmation(runId: string, toolCallId: string, signal: AbortSignal): Promise<boolean> {
+function waitForConfirmation(
+  runId: string,
+  toolCallId: string,
+  serverId: string | undefined,
+  originalToolName: string,
+  signal: AbortSignal
+): Promise<boolean> {
   return new Promise<boolean>((resolve, reject) => {
     if (signal.aborted) {
       reject(new Error('Aborted'));
@@ -550,6 +612,8 @@ function waitForConfirmation(runId: string, toolCallId: string, signal: AbortSig
 
     signal.addEventListener('abort', onAbort, { once: true });
     pendingConfirmations.set(key, {
+      serverId,
+      originalToolName,
       resolve: (approved: boolean) => {
         signal.removeEventListener('abort', onAbort);
         resolve(approved);
@@ -560,6 +624,80 @@ function waitForConfirmation(runId: string, toolCallId: string, signal: AbortSig
       }
     });
   });
+}
+
+export async function wrapUpConversation(
+  messages: ClientChatMessage[],
+  settings: AppSettings
+): Promise<{ file: string; entry: string; summary: string }> {
+  const validMessages = (Array.isArray(messages) ? messages : []).filter(
+    (m) =>
+      m &&
+      (m.role === 'user' || m.role === 'assistant') &&
+      typeof m.content === 'string' &&
+      m.content.trim().length > 0
+  );
+
+  if (validMessages.length === 0) {
+    throw new Error('Nothing in the current conversation to summarize.');
+  }
+
+  const transcript = validMessages
+    .slice(-24)
+    .map((m) => `${m.role === 'user' ? 'User' : 'Marimo'}: ${m.content.trim()}`)
+    .join('\n\n')
+    .slice(-20_000);
+
+  const endpoint = normalizeEndpoint(settings.endpoint);
+  const sampling = resolveSamplingParams(settings, false);
+
+  const resp = await fetch(`${endpoint}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: settings.model,
+      stream: false,
+      chat_template_kwargs: { enable_thinking: false },
+      ...sampling,
+      messages: [
+        {
+          role: 'system',
+          content:
+            'Summarize the conversation into 2 to 5 concise plain Markdown bullet points (- ...) capturing key decisions, takeaways, or follow-ups. Output only the bullet points with no intro or outro.'
+        },
+        {
+          role: 'user',
+          content: transcript
+        }
+      ]
+    })
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(
+      `LLM server returned HTTP ${resp.status}${errText ? `: ${errText.slice(0, 200)}` : ''}`
+    );
+  }
+
+  const body = (await resp.json()) as {
+    choices?: Array<{ message?: { content?: string | null } }>;
+  };
+  const raw = body.choices?.[0]?.message?.content ?? '';
+  const summary = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  if (!summary) {
+    throw new Error('Model returned an empty summary.');
+  }
+
+  const indented = summary
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter(Boolean)
+    .map((line) => `  ${line}`)
+    .join('\n');
+
+  const saved = await appendDailyNote(`Session wrap-up:\n${indented}`);
+  return { file: saved.file, entry: saved.entry, summary };
 }
 
 function pathSafeName(name: string): string {

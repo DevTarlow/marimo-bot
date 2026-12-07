@@ -14,9 +14,10 @@ How you communicate:
 - Keep a quiet, steady tone. You are a helpful moss ball on the corner of the user's desk, not an eager salesperson.
 
 Memory & notes:
-- You have plain Markdown memory tools (\`jot_note\`, \`read_notes\`, \`add_reminder\`, \`search_notes\`).
+- You have plain Markdown memory tools (\`jot_note\`, \`read_notes\`, \`add_reminder\`, \`complete_reminder\`, \`remove_reminder\`, \`remove_memory\`, \`search_notes\`).
 - Use \`jot_note\` with \`pinned: true\` when the user asks you to remember a lasting fact or preference, and without \`pinned\` for daily journal notes.
-- Use \`add_reminder\` when the user asks to be reminded or wants a task added to their checklist.
+- Use \`remove_memory\` when the user asks you to forget or remove a saved fact from MEMORY.md.
+- Use \`add_reminder\`, \`complete_reminder\`, and \`remove_reminder\` to manage tasks in the user's checklist (REMINDERS.md).
 `;
 
 export const DEFAULT_MEMORY_MD = `# Pinned Memory
@@ -178,6 +179,212 @@ export async function appendReminder(task: string, due?: string): Promise<{ file
   const prefix = existing.endsWith('\n') || existing === '' ? existing : `${existing}\n`;
   await writeMemoryFile('REMINDERS.md', `${prefix}${line}\n`);
   return { file: 'REMINDERS.md', entry: line };
+}
+
+const EMPTY_MEMORY_PLACEHOLDER =
+  '- (Empty for now. Ask Marimo to remember something, or edit this file directly.)';
+
+interface ParsedEntryLine {
+  index: number;
+  rawLine: string;
+  body: string;
+  checked?: boolean;
+}
+
+type LineResolution =
+  | { status: 'none' }
+  | { status: 'ambiguous'; matches: ParsedEntryLine[] }
+  | { status: 'found'; match: ParsedEntryLine };
+
+function stripEntryPrefix(query: string): string {
+  return query.trim().replace(/^(?:-\s*\[[ xX]\]\s*|-\s+)/, '').trim();
+}
+
+function stripDueSuffix(text: string): string {
+  return text.replace(/\s+\(due:\s*[^)]+\)$/i, '').trim();
+}
+
+function resolveUniqueEntryLine(
+  lines: string[],
+  query: string,
+  parseLine: (line: string) => { body: string; checked?: boolean } | null,
+  preferredChecked?: boolean
+): LineResolution {
+  const rawNeedle = query.trim().toLowerCase();
+  const strippedNeedle = stripEntryPrefix(query).toLowerCase();
+  if (!rawNeedle && !strippedNeedle) {
+    return { status: 'none' };
+  }
+
+  const entries: ParsedEntryLine[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const parsed = parseLine(lines[i]);
+    if (parsed) {
+      entries.push({ index: i, rawLine: lines[i], ...parsed });
+    }
+  }
+
+  const matches = entries.filter((entry) => {
+    const bodyLower = entry.body.toLowerCase();
+    return (
+      bodyLower.includes(rawNeedle) ||
+      (strippedNeedle !== '' && bodyLower.includes(strippedNeedle))
+    );
+  });
+
+  if (matches.length === 0) {
+    return { status: 'none' };
+  }
+
+  let candidates = matches;
+  const exactMatches = matches.filter((entry) => {
+    const bodyLower = entry.body.toLowerCase();
+    const withoutDueLower = stripDueSuffix(entry.body).toLowerCase();
+    return (
+      bodyLower === rawNeedle ||
+      bodyLower === strippedNeedle ||
+      withoutDueLower === rawNeedle ||
+      withoutDueLower === strippedNeedle
+    );
+  });
+  if (exactMatches.length > 0) {
+    candidates = exactMatches;
+  }
+
+  if (candidates.length > 1 && preferredChecked !== undefined) {
+    const stateMatches = candidates.filter((entry) => entry.checked === preferredChecked);
+    if (stateMatches.length > 0) {
+      candidates = stateMatches;
+    }
+  }
+
+  if (candidates.length > 1) {
+    return { status: 'ambiguous', matches: candidates };
+  }
+
+  return { status: 'found', match: candidates[0] };
+}
+
+function parseReminderLine(line: string): { body: string; checked?: boolean } | null {
+  const checklist = line.match(/^\s*-\s*\[([ xX])\]\s+(.+)$/);
+  if (checklist) {
+    return { body: checklist[2].trim(), checked: checklist[1].toLowerCase() === 'x' };
+  }
+  const bullet = line.match(/^\s*-\s+(.+)$/);
+  if (bullet) {
+    return { body: bullet[1].trim() };
+  }
+  return null;
+}
+
+function parseMemoryBulletLine(line: string): { body: string } | null {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed === EMPTY_MEMORY_PLACEHOLDER) {
+    return null;
+  }
+  const bullet = line.match(/^\s*-\s+(.+)$/);
+  return bullet ? { body: bullet[1].trim() } : null;
+}
+
+function serializeLines(lines: string[]): string {
+  const joined = lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd();
+  return joined ? `${joined}\n` : '';
+}
+
+export async function setReminderCompleted(
+  query: string,
+  done = true
+): Promise<
+  | { status: 'updated' | 'unchanged'; file: string; entry: string }
+  | { status: 'not_found'; file: string }
+  | { status: 'ambiguous'; file: string; matches: string[] }
+> {
+  await ensureDataDir();
+  const existing = await readMemoryFile('REMINDERS.md');
+  const lines = existing ? existing.split(/\r?\n/) : [];
+
+  const resolution = resolveUniqueEntryLine(
+    lines,
+    query,
+    (line) => {
+      const parsed = parseReminderLine(line);
+      return parsed && parsed.checked !== undefined ? parsed : null;
+    },
+    !done
+  );
+
+  if (resolution.status === 'none') {
+    return { status: 'not_found', file: 'REMINDERS.md' };
+  }
+  if (resolution.status === 'ambiguous') {
+    return {
+      status: 'ambiguous',
+      file: 'REMINDERS.md',
+      matches: resolution.matches.map((m) => m.rawLine.trim())
+    };
+  }
+
+  const target = resolution.match;
+  if (target.checked === done) {
+    return { status: 'unchanged', file: 'REMINDERS.md', entry: target.rawLine.trim() };
+  }
+
+  const mark = done ? 'x' : ' ';
+  const updatedLine = target.rawLine.replace(/^(\s*-\s*\[)[ xX](\]\s+)/, `$1${mark}$2`);
+  lines[target.index] = updatedLine;
+  await writeMemoryFile('REMINDERS.md', serializeLines(lines));
+  return { status: 'updated', file: 'REMINDERS.md', entry: updatedLine.trim() };
+}
+
+export type RemoveEntryResult =
+  | { status: 'removed'; file: string; entry: string }
+  | { status: 'not_found'; file: string }
+  | { status: 'ambiguous'; file: string; matches: string[] };
+
+async function removeEntryFromFile(
+  file: 'REMINDERS.md' | 'MEMORY.md',
+  query: string,
+  parseLine: (line: string) => { body: string; checked?: boolean } | null,
+  onAfterRemove?: (lines: string[]) => string
+): Promise<RemoveEntryResult> {
+  await ensureDataDir();
+  const existing = await readMemoryFile(file);
+  const lines = existing ? existing.split(/\r?\n/) : [];
+
+  const resolution = resolveUniqueEntryLine(lines, query, parseLine);
+  if (resolution.status === 'none') {
+    return { status: 'not_found', file };
+  }
+  if (resolution.status === 'ambiguous') {
+    return {
+      status: 'ambiguous',
+      file,
+      matches: resolution.matches.map((m) => m.rawLine.trim())
+    };
+  }
+
+  const removed = resolution.match.rawLine.trim();
+  lines.splice(resolution.match.index, 1);
+  const nextContent = onAfterRemove ? onAfterRemove(lines) : serializeLines(lines);
+  await writeMemoryFile(file, nextContent);
+  return { status: 'removed', file, entry: removed };
+}
+
+export function removeReminder(query: string): Promise<RemoveEntryResult> {
+  return removeEntryFromFile('REMINDERS.md', query, parseReminderLine);
+}
+
+export function removePinnedMemory(query: string): Promise<RemoveEntryResult> {
+  return removeEntryFromFile('MEMORY.md', query, parseMemoryBulletLine, (lines) => {
+    const hasRemainingEntries = lines.some((line) => parseMemoryBulletLine(line) !== null);
+    const nextContent = serializeLines(lines);
+    if (hasRemainingEntries) {
+      return nextContent;
+    }
+    return nextContent
+      ? `${nextContent.trimEnd()}\n\n${EMPTY_MEMORY_PLACEHOLDER}\n`
+      : DEFAULT_MEMORY_MD;
+  });
 }
 
 export interface SearchMatch {

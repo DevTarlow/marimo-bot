@@ -1,19 +1,26 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Brain, Settings } from 'lucide-react';
 import { ChatWindow, type ToolCallCardItem, type UiMessage } from './components/ChatWindow';
 import { MarimoOrb, type MarimoOrbState } from './components/MarimoOrb';
 import { MemoryDrawer } from './components/MemoryDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import {
+  abortChatRun,
   confirmToolCall,
+  getHealth,
   getLlmStatus,
   getSettings,
   streamChat,
   updateSettings,
+  wrapUpChat,
   type AppSettings,
   type AttachedTextFile,
   type LlmStatus
 } from './lib/api';
+
+const CHAT_STORAGE_KEY = 'marimo.chat.history.v1';
+const DEFAULT_CONTEXT_LIMIT = 16384;
+const DEFAULT_PROMPT_OVERHEAD_TOKENS = 450;
 
 const FALLBACK_SETTINGS: AppSettings = {
   endpoint: 'http://127.0.0.1:8080/v1',
@@ -28,20 +35,70 @@ function makeId(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 
+function loadSavedMessages(): UiMessage[] {
+  try {
+    const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (m): m is UiMessage =>
+          Boolean(m && typeof m === 'object' && (m.role === 'user' || m.role === 'assistant'))
+      )
+      .map((m) => ({
+        ...m,
+        content: typeof m.content === 'string' ? m.content : '',
+        toolCalls: Array.isArray(m.toolCalls)
+          ? m.toolCalls.map((tc) =>
+              tc.status === 'pending_confirm' || tc.status === 'running'
+                ? { ...tc, status: 'error' as const, result: 'Interrupted before completion.' }
+                : tc
+            )
+          : undefined
+      }))
+      .filter(
+        (m) =>
+          m.role === 'user' ||
+          m.content.length > 0 ||
+          (m.thinking && m.thinking.trim().length > 0) ||
+          (m.toolCalls && m.toolCalls.length > 0)
+      );
+  } catch {
+    return [];
+  }
+}
+
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(FALLBACK_SETTINGS);
   const [llmStatus, setLlmStatus] = useState<LlmStatus | null>(null);
   const [checkingConnection, setCheckingConnection] = useState(false);
 
-  const [messages, setMessages] = useState<UiMessage[]>([]);
+  const [messages, setMessages] = useState<UiMessage[]>(loadSavedMessages);
   const [attachedFile, setAttachedFile] = useState<AttachedTextFile | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [isReadingOrTool, setIsReadingOrTool] = useState(false);
+  const [isWrappingUp, setIsWrappingUp] = useState(false);
+  const [chatNotice, setChatNotice] = useState<string | null>(null);
+  const [promptOverheadTokens, setPromptOverheadTokens] = useState(DEFAULT_PROMPT_OVERHEAD_TOKENS);
+  const [memoryRefreshKey, setMemoryRefreshKey] = useState(0);
 
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const currentRunIdRef = useRef<string | null>(null);
+
+  const refreshHealth = useCallback(async () => {
+    try {
+      const health = await getHealth();
+      if (typeof health.promptOverheadTokens === 'number' && health.promptOverheadTokens > 0) {
+        setPromptOverheadTokens(health.promptOverheadTokens);
+      }
+    } catch {
+      // ignore if server unavailable
+    }
+  }, []);
 
   const refreshConnection = useCallback(async () => {
     setCheckingConnection(true);
@@ -71,7 +128,20 @@ export const App: React.FC = () => {
       .catch(() => {
         refreshConnection();
       });
+    refreshHealth();
   }, []);
+
+  useEffect(() => {
+    try {
+      if (messages.length === 0) {
+        localStorage.removeItem(CHAT_STORAGE_KEY);
+      } else {
+        localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages));
+      }
+    } catch {
+      // ignore quota/storage errors
+    }
+  }, [messages]);
 
   useEffect(() => {
     document.documentElement.setAttribute(
@@ -124,11 +194,13 @@ export const App: React.FC = () => {
 
     setMessages([...nextHistory, assistantPlaceholder]);
     setAttachedFile(null);
+    setChatNotice(null);
     setIsStreaming(true);
     setIsReadingOrTool(Boolean(attachmentToSend));
 
     const controller = new AbortController();
     abortRef.current = controller;
+    currentRunIdRef.current = null;
 
     const patchAssistant = (updater: (msg: UiMessage) => UiMessage) => {
       setMessages((prev) => prev.map((m) => (m.id === assistantId ? updater(m) : m)));
@@ -143,6 +215,10 @@ export const App: React.FC = () => {
         },
         (event) => {
           switch (event.type) {
+            case 'run_started':
+              currentRunIdRef.current = event.data.runId;
+              break;
+
             case 'thinking':
               setIsReadingOrTool(false);
               patchAssistant((m) => ({
@@ -207,6 +283,10 @@ export const App: React.FC = () => {
 
             case 'tool_result': {
               setIsReadingOrTool(false);
+              if (event.data.status === 'completed') {
+                setMemoryRefreshKey((k) => k + 1);
+                refreshHealth();
+              }
               patchAssistant((m) => {
                 const existing = m.toolCalls ?? [];
                 const idx = existing.findIndex((t) => t.toolCallId === event.data.toolCallId);
@@ -264,19 +344,87 @@ export const App: React.FC = () => {
         refreshConnection();
       }
     } finally {
+      if (controller.signal.aborted) {
+        setMessages((prev) =>
+          prev
+            .map((m) => {
+              if (m.id !== assistantId) return m;
+              const updatedTools = m.toolCalls?.map((tc) =>
+                tc.status === 'pending_confirm' || tc.status === 'running'
+                  ? { ...tc, status: 'error' as const, result: 'Stopped by user.' }
+                  : tc
+              );
+              return { ...m, toolCalls: updatedTools };
+            })
+            .filter(
+              (m) =>
+                m.id !== assistantId ||
+                m.content.length > 0 ||
+                (m.thinking && m.thinking.trim().length > 0) ||
+                (m.toolCalls && m.toolCalls.length > 0)
+            )
+        );
+      }
       abortRef.current = null;
+      currentRunIdRef.current = null;
       setIsStreaming(false);
       setIsReadingOrTool(false);
     }
   };
 
-  const handleConfirmTool = async (runId: string, toolCallId: string, approved: boolean) => {
+  const handleStopStreaming = () => {
+    const runId = currentRunIdRef.current;
+    abortRef.current?.abort();
+    if (runId) {
+      void abortChatRun(runId);
+    }
+  };
+
+  const handleNewChat = () => {
+    if (isStreaming) return;
+    setMessages([]);
+    setAttachedFile(null);
+    setChatNotice(null);
+  };
+
+  const handleWrapUpChat = async () => {
+    if (isStreaming || isWrappingUp || messages.length === 0) return;
+    setIsWrappingUp(true);
+    setChatNotice(null);
     try {
-      await confirmToolCall(runId, toolCallId, approved);
+      const saved = await wrapUpChat(messages.map((m) => ({ role: m.role, content: m.content })));
+      setMessages([]);
+      setAttachedFile(null);
+      setMemoryRefreshKey((k) => k + 1);
+      refreshHealth();
+      setChatNotice(`Saved wrap-up to ${saved.file}`);
+      setTimeout(() => setChatNotice(null), 4500);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setChatNotice(`Wrap-up failed: ${msg}`);
+    } finally {
+      setIsWrappingUp(false);
+    }
+  };
+
+  const handleConfirmTool = async (
+    runId: string,
+    toolCallId: string,
+    approved: boolean,
+    alwaysAllow = false
+  ) => {
+    try {
+      await confirmToolCall(runId, toolCallId, approved, alwaysAllow);
     } catch {
       // stream may have closed
     }
   };
+
+  const estimatedContextTokens = useMemo(() => {
+    const chatChars = messages.reduce((sum, m) => sum + m.content.length + 24, 0);
+    const attachmentChars = attachedFile ? attachedFile.content.length : 0;
+    return promptOverheadTokens + Math.ceil((chatChars + attachmentChars) / 4);
+  }, [messages, attachedFile, promptOverheadTokens]);
 
   const orbState: MarimoOrbState = isReadingOrTool || attachedFile
     ? 'reading'
@@ -344,24 +492,39 @@ export const App: React.FC = () => {
       <ChatWindow
         messages={messages}
         isStreaming={isStreaming}
+        isWrappingUp={isWrappingUp}
+        chatNotice={chatNotice}
+        estimatedContextTokens={estimatedContextTokens}
+        contextLimitTokens={DEFAULT_CONTEXT_LIMIT}
         llmStatus={llmStatus}
         checkingConnection={checkingConnection}
         attachedFile={attachedFile}
         onAttachFile={setAttachedFile}
         onSendMessage={handleSendMessage}
-        onStopStreaming={() => abortRef.current?.abort()}
-        onClearChat={() => setMessages([])}
+        onStopStreaming={handleStopStreaming}
+        onNewChat={handleNewChat}
+        onWrapUpChat={handleWrapUpChat}
         onConfirmTool={handleConfirmTool}
         onApplyPreset={handleApplyPreset}
         onRetryConnection={refreshConnection}
       />
 
-      <MemoryDrawer open={memoryOpen} onClose={() => setMemoryOpen(false)} />
+      <MemoryDrawer
+        open={memoryOpen}
+        refreshKey={memoryRefreshKey}
+        onClose={() => {
+          setMemoryOpen(false);
+          refreshHealth();
+        }}
+      />
 
       <SettingsModal
         open={settingsOpen}
         settings={settings}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => {
+          setSettingsOpen(false);
+          refreshHealth();
+        }}
         onSettingsUpdated={setSettings}
         onStatusUpdated={setLlmStatus}
       />

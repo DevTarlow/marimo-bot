@@ -8,6 +8,7 @@ export interface DiscoveredMcpTool {
   description: string;
   inputSchema: Record<string, unknown>;
   enabled: boolean;
+  requireConfirm: boolean;
 }
 
 export interface McpServerStatus {
@@ -31,18 +32,84 @@ interface ActiveConnection {
   }>;
 }
 
+function connectionFingerprint(server: McpServerConfig): string {
+  return JSON.stringify({
+    enabled: server.enabled,
+    transport: server.transport,
+    command: server.command ?? '',
+    args: server.args ?? [],
+    env: server.env ?? {},
+    url: server.url ?? '',
+    headers: server.headers ?? {}
+  });
+}
+
 export class McpManager {
   private connections = new Map<string, ActiveConnection>();
   private errors = new Map<string, string>();
   private lastConfig: McpConfig = { servers: [] };
 
-  async sync(config: McpConfig): Promise<void> {
+  updateConfig(config: McpConfig): void {
     this.lastConfig = config;
-    await this.disconnectAll();
-    this.errors.clear();
+    for (const server of config.servers) {
+      const existing = this.connections.get(server.id);
+      if (existing) {
+        existing.config = server;
+      }
+    }
+  }
 
-    const enabledServers = config.servers.filter((s) => s.enabled);
-    await Promise.all(enabledServers.map((server) => this.connectServer(server)));
+  async sync(config: McpConfig, force = false): Promise<void> {
+    this.lastConfig = config;
+
+    if (force) {
+      await this.disconnectAll();
+      this.errors.clear();
+      const enabledServers = config.servers.filter((s) => s.enabled);
+      await Promise.all(enabledServers.map((server) => this.connectServer(server)));
+      return;
+    }
+
+    const nextById = new Map(config.servers.map((s) => [s.id, s]));
+
+    // Close removed, disabled, or connection-changed servers
+    const toClose: string[] = [];
+    for (const [id, conn] of this.connections.entries()) {
+      const next = nextById.get(id);
+      if (!next || !next.enabled || connectionFingerprint(conn.config) !== connectionFingerprint(next)) {
+        toClose.push(id);
+      } else {
+        conn.config = next;
+      }
+    }
+
+    await Promise.all(
+      toClose.map(async (id) => {
+        const conn = this.connections.get(id);
+        this.connections.delete(id);
+        if (conn) {
+          try {
+            await conn.client.close();
+          } catch {
+            // ignore close error
+          }
+        }
+      })
+    );
+
+    const toConnect: McpServerConfig[] = [];
+    for (const server of config.servers) {
+      if (!server.enabled) {
+        this.errors.delete(server.id);
+        continue;
+      }
+      if (!this.connections.has(server.id)) {
+        this.errors.delete(server.id);
+        toConnect.push(server);
+      }
+    }
+
+    await Promise.all(toConnect.map((server) => this.connectServer(server)));
   }
 
   private async connectServer(server: McpServerConfig): Promise<void> {
@@ -120,7 +187,8 @@ export class McpManager {
         name: t.name,
         description: t.description,
         inputSchema: t.inputSchema,
-        enabled: server.enabledTools[t.name] !== false
+        enabled: server.enabledTools[t.name] !== false,
+        requireConfirm: server.toolConfirmOverrides[t.name] ?? server.requireConfirm
       }));
 
       return {

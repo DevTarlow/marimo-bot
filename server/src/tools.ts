@@ -4,7 +4,11 @@ import {
   appendReminder,
   getLocalDateString,
   readMemoryFile,
-  searchMarkdownFiles
+  removePinnedMemory,
+  removeReminder,
+  searchMarkdownFiles,
+  setReminderCompleted,
+  type RemoveEntryResult
 } from './memory.js';
 import type { McpConfig } from './config.js';
 import type { McpManager } from './mcp.js';
@@ -29,6 +33,21 @@ export interface OpenAiToolDefinition {
     description: string;
     parameters: Record<string, unknown>;
   };
+}
+
+function formatRemoveResult(
+  singularLabel: string,
+  pluralLabel: string,
+  query: string,
+  result: RemoveEntryResult
+): string {
+  if (result.status === 'not_found') {
+    return `No ${singularLabel} matching "${query}" found in ${result.file}.`;
+  }
+  if (result.status === 'ambiguous') {
+    return `Multiple ${pluralLabel} match "${query}". Be more specific:\n${result.matches.join('\n')}`;
+  }
+  return `Removed ${singularLabel} from ${result.file}: ${result.entry}`;
 }
 
 export function getBuiltinTools(): UnifiedTool[] {
@@ -147,6 +166,99 @@ export function getBuiltinTools(): UnifiedTool[] {
       }
     },
     {
+      name: 'complete_reminder',
+      displayName: 'complete_reminder',
+      description:
+        'Mark a reminder in REMINDERS.md as done (- [x]) or not done (- [ ]) by matching its text.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: 'Text or substring matching the reminder task to update.'
+          },
+          done: {
+            type: 'boolean',
+            description: 'True to mark done (default), false to mark not done.'
+          }
+        },
+        required: ['query'],
+        additionalProperties: false
+      },
+      source: 'builtin',
+      requireConfirm: false,
+      execute: async (args) => {
+        const query = typeof args.query === 'string' ? args.query.trim() : '';
+        if (!query) {
+          return 'Error: "query" is required.';
+        }
+        const done = typeof args.done === 'boolean' ? args.done : true;
+        const result = await setReminderCompleted(query, done);
+        if (result.status === 'not_found') {
+          return `No reminder matching "${query}" found in ${result.file}.`;
+        }
+        if (result.status === 'ambiguous') {
+          return `Multiple reminders match "${query}". Be more specific:\n${result.matches.join('\n')}`;
+        }
+        if (result.status === 'unchanged') {
+          return `Reminder in ${result.file} is already marked ${done ? 'done' : 'not done'}: ${result.entry}`;
+        }
+        return `Marked reminder as ${done ? 'done' : 'not done'} in ${result.file}: ${result.entry}`;
+      }
+    },
+    {
+      name: 'remove_reminder',
+      displayName: 'remove_reminder',
+      description: 'Remove a reminder line from REMINDERS.md by matching its text.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: 'Text or substring matching the reminder to remove.'
+          }
+        },
+        required: ['query'],
+        additionalProperties: false
+      },
+      source: 'builtin',
+      requireConfirm: false,
+      execute: async (args) => {
+        const query = typeof args.query === 'string' ? args.query.trim() : '';
+        if (!query) {
+          return 'Error: "query" is required.';
+        }
+        const result = await removeReminder(query);
+        return formatRemoveResult('reminder', 'reminders', query, result);
+      }
+    },
+    {
+      name: 'remove_memory',
+      displayName: 'remove_memory',
+      description: 'Remove a pinned fact or preference from MEMORY.md by matching its text.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: 'Text or substring matching the pinned memory entry to remove.'
+          }
+        },
+        required: ['query'],
+        additionalProperties: false
+      },
+      source: 'builtin',
+      requireConfirm: false,
+      execute: async (args) => {
+        const query = typeof args.query === 'string' ? args.query.trim() : '';
+        if (!query) {
+          return 'Error: "query" is required.';
+        }
+        const result = await removePinnedMemory(query);
+        return formatRemoveResult('pinned memory', 'pinned memories', query, result);
+      }
+    },
+    {
       name: 'search_notes',
       displayName: 'search_notes',
       description:
@@ -204,7 +316,7 @@ export function getActiveTools(mcpManager: McpManager, mcpConfig: McpConfig): Un
         serverId: server.id,
         serverName: server.name,
         originalName: mcpTool.name,
-        requireConfirm: server.requireConfirm,
+        requireConfirm: mcpTool.requireConfirm,
         execute: (args) => mcpManager.callTool(server.id, mcpTool.name, args)
       });
     }

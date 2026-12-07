@@ -16,6 +16,10 @@
         "read_text_file": true,
         "list_directory": true,
         "write_file": true
+      },
+      "toolConfirmOverrides": {
+        "read_text_file": false,
+        "list_directory": false
       }
     },
     {
@@ -26,7 +30,8 @@
       "transport": "http",
       "url": "http://127.0.0.1:4000/mcp",
       "headers": {},
-      "enabledTools": {}
+      "enabledTools": {},
+      "toolConfirmOverrides": {}
     }
   ]
 }

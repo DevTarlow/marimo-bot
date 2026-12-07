@@ -1,5 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, FileText, RefreshCw, Send, Square, Trash2, Wrench } from 'lucide-react';
+import {
+  BookmarkCheck,
+  Check,
+  Copy,
+  FileText,
+  MessageSquarePlus,
+  RefreshCw,
+  Send,
+  Square,
+  Wrench
+} from 'lucide-react';
 import type { AttachedTextFile, LlmStatus } from '../lib/api';
 import { AttachTextFileButton, AttachmentPill, readValidatedTextFile } from './FileDropZone';
 import { MarimoOrb } from './MarimoOrb';
@@ -27,16 +37,34 @@ export interface UiMessage {
 interface ChatWindowProps {
   messages: UiMessage[];
   isStreaming: boolean;
+  isWrappingUp: boolean;
+  chatNotice: string | null;
+  estimatedContextTokens: number;
+  contextLimitTokens: number;
   llmStatus: LlmStatus | null;
   checkingConnection: boolean;
   attachedFile: AttachedTextFile | null;
   onAttachFile: (file: AttachedTextFile | null) => void;
   onSendMessage: (text: string) => void;
   onStopStreaming: () => void;
-  onClearChat: () => void;
-  onConfirmTool: (runId: string, toolCallId: string, approved: boolean) => void;
+  onNewChat: () => void;
+  onWrapUpChat: () => void;
+  onConfirmTool: (
+    runId: string,
+    toolCallId: string,
+    approved: boolean,
+    alwaysAllow?: boolean
+  ) => void;
   onApplyPreset: (endpoint: string) => Promise<void>;
   onRetryConnection: () => void;
+}
+
+function formatTokenCount(tokens: number): string {
+  if (tokens >= 1000) {
+    const k = tokens / 1000;
+    return Number.isInteger(k) ? `${k}k` : `${k.toFixed(1)}k`;
+  }
+  return String(tokens);
 }
 
 const LLAMA_SERVER_COMMAND =
@@ -45,13 +73,18 @@ const LLAMA_SERVER_COMMAND =
 export const ChatWindow: React.FC<ChatWindowProps> = ({
   messages,
   isStreaming,
+  isWrappingUp,
+  chatNotice,
+  estimatedContextTokens,
+  contextLimitTokens,
   llmStatus,
   checkingConnection,
   attachedFile,
   onAttachFile,
   onSendMessage,
   onStopStreaming,
-  onClearChat,
+  onNewChat,
+  onWrapUpChat,
   onConfirmTool,
   onApplyPreset,
   onRetryConnection
@@ -270,59 +303,91 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             )}
 
             {msg.toolCalls &&
-              msg.toolCalls.map((tc) => (
-                <div
-                  key={tc.toolCallId}
-                  className={`tool-card ${tc.status === 'pending_confirm' ? 'pending' : ''}`}
-                >
-                  <div className="tool-card-head">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <Wrench size={13} />
-                      {tc.toolName}
-                    </span>
-                    <span className="tool-source">
-                      {tc.serverName ? `${tc.serverName} · ` : ''}
-                      {tc.status === 'pending_confirm'
-                        ? 'Needs confirmation'
-                        : tc.status === 'running'
-                          ? 'Running...'
-                          : tc.status === 'denied'
-                            ? 'Denied'
-                            : tc.status === 'error'
-                              ? 'Error'
-                              : 'Done'}
-                    </span>
-                  </div>
+              msg.toolCalls.map((tc) => {
+                const statusLabel =
+                  tc.status === 'pending_confirm'
+                    ? 'Needs confirmation'
+                    : tc.status === 'running'
+                      ? 'Running...'
+                      : tc.status === 'denied'
+                        ? 'Denied'
+                        : tc.status === 'error'
+                          ? 'Error'
+                          : 'Done';
 
-                  <pre className="tool-args">{JSON.stringify(tc.arguments, null, 2)}</pre>
+                if (tc.status === 'pending_confirm') {
+                  return (
+                    <div key={tc.toolCallId} className="tool-card pending">
+                      <div className="tool-card-head">
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <Wrench size={13} />
+                          {tc.toolName}
+                        </span>
+                        <span className="tool-source">
+                          {tc.serverName ? `${tc.serverName} · ` : ''}
+                          {statusLabel}
+                        </span>
+                      </div>
 
-                  {tc.status === 'pending_confirm' && tc.runId && (
-                    <div className="tool-confirm-actions">
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        onClick={() => onConfirmTool(tc.runId!, tc.toolCallId, true)}
-                      >
-                        Allow
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-danger"
-                        onClick={() => onConfirmTool(tc.runId!, tc.toolCallId, false)}
-                      >
-                        Deny
-                      </button>
+                      <pre className="tool-args">{JSON.stringify(tc.arguments, null, 2)}</pre>
+
+                      {tc.runId && (
+                        <div className="tool-confirm-actions">
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            onClick={() => onConfirmTool(tc.runId!, tc.toolCallId, true, false)}
+                          >
+                            Allow
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => onConfirmTool(tc.runId!, tc.toolCallId, true, true)}
+                            title="Allow now and remember for this tool in data/mcp.json"
+                          >
+                            Always allow
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            onClick={() => onConfirmTool(tc.runId!, tc.toolCallId, false, false)}
+                          >
+                            Deny
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  )}
+                  );
+                }
 
-                  {tc.result !== undefined && (
-                    <details className="tool-output">
-                      <summary>View output</summary>
-                      <pre>{tc.result}</pre>
-                    </details>
-                  )}
-                </div>
-              ))}
+                return (
+                  <details key={tc.toolCallId} className="tool-card tool-card-collapsible">
+                    <summary className="tool-card-head">
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <Wrench size={13} />
+                        {tc.toolName}
+                      </span>
+                      <span className="tool-source">
+                        {tc.serverName ? `${tc.serverName} · ` : ''}
+                        {statusLabel}
+                      </span>
+                    </summary>
+
+                    <div className="tool-details-body">
+                      <div className="tool-detail-label">Arguments</div>
+                      <pre className="tool-args">{JSON.stringify(tc.arguments, null, 2)}</pre>
+
+                      {tc.result !== undefined && (
+                        <>
+                          <div className="tool-detail-label">Output</div>
+                          <pre className="tool-args">{tc.result}</pre>
+                        </>
+                      )}
+                    </div>
+                  </details>
+                );
+              })}
 
             {(msg.content.length > 0 || (msg.role === 'assistant' && isStreaming && !msg.toolCalls?.length)) && (
               <div className="msg-bubble">{msg.content || '...'}</div>
@@ -333,6 +398,51 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
       <div className="composer-wrap">
         {fileError && <div className="inline-error">{fileError}</div>}
+        {chatNotice && (
+          <div className={chatNotice.startsWith('Wrap-up failed:') ? 'inline-error' : 'inline-notice'}>
+            {chatNotice}
+          </div>
+        )}
+
+        <div className="composer-meta-bar">
+          <span
+            className={`context-meter ${
+              estimatedContextTokens >= contextLimitTokens * 0.9
+                ? 'danger'
+                : estimatedContextTokens >= contextLimitTokens * 0.75
+                  ? 'warn'
+                  : ''
+            }`}
+            title="Estimated context usage (system prompt + pinned memory + tools + current chat)"
+          >
+            ~{formatTokenCount(estimatedContextTokens)} / {formatTokenCount(contextLimitTokens)}
+          </span>
+
+          {messages.length > 0 && !isStreaming && (
+            <div className="composer-meta-actions">
+              <button
+                type="button"
+                className="mini-action-btn"
+                onClick={onWrapUpChat}
+                disabled={isWrappingUp}
+                title="Summarize this thread into today's notes/YYYY-MM-DD.md and start fresh"
+              >
+                <BookmarkCheck size={12} />
+                {isWrappingUp ? 'Wrapping up...' : 'Wrap up & save note'}
+              </button>
+              <button
+                type="button"
+                className="mini-action-btn"
+                onClick={onNewChat}
+                disabled={isWrappingUp}
+                title="Start a fresh conversation"
+              >
+                <MessageSquarePlus size={12} />
+                New chat
+              </button>
+            </div>
+          )}
+        </div>
 
         {attachedFile && (
           <AttachmentPill file={attachedFile} onRemove={() => onAttachFile(null)} />
@@ -357,18 +467,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             onKeyDown={handleKeyDown}
             placeholder="Message Marimo... (Enter to send, Shift+Enter for newline)"
           />
-
-          {messages.length > 0 && !isStreaming && (
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={onClearChat}
-              title="Clear chat"
-              aria-label="Clear chat"
-            >
-              <Trash2 size={14} />
-            </button>
-          )}
 
           {isStreaming ? (
             <button

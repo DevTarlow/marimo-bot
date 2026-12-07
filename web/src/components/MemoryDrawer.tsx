@@ -1,0 +1,162 @@
+import React, { useEffect, useState } from 'react';
+import { CalendarPlus, Check, Save, X } from 'lucide-react';
+import {
+  getMemoryFile,
+  getMemoryList,
+  saveMemoryFile,
+  type MemoryFileEntry
+} from '../lib/api';
+
+interface MemoryDrawerProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+function todayNotePath(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `notes/${y}-${m}-${d}.md`;
+}
+
+export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({ open, onClose }) => {
+  const [files, setFiles] = useState<MemoryFileEntry[]>([]);
+  const [activePath, setActivePath] = useState('MEMORY.md');
+  const [content, setContent] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadListAndFile = async (targetPath: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const list = await getMemoryList();
+      setFiles(list.files);
+      const fileData = await getMemoryFile(targetPath);
+      setActivePath(targetPath);
+      setContent(fileData.content);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (open) {
+      loadListAndFile(activePath);
+    }
+  }, [open]);
+
+  if (!open) return null;
+
+  const handleSelect = async (filePath: string) => {
+    setLoading(true);
+    setError(null);
+    setSavedNotice(false);
+    try {
+      const data = await getMemoryFile(filePath);
+      setActivePath(filePath);
+      setContent(data.content);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleOpenToday = async () => {
+    const today = todayNotePath();
+    await handleSelect(today);
+    if (!files.some((f) => f.path === today)) {
+      setFiles((prev) => [
+        ...prev.filter((f) => f.kind === 'core'),
+        { path: today, label: today.replace(/^notes\/|\.md$/g, ''), kind: 'note' },
+        ...prev.filter((f) => f.kind === 'note')
+      ]);
+    }
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await saveMemoryFile(activePath, content);
+      const list = await getMemoryList();
+      setFiles(list.files);
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 1800);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <aside className="drawer-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="panel-header">
+          <h3>Markdown Memory</h3>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close memory drawer">
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="panel-body">
+          <div className="tabs-row">
+            {files.map((f) => (
+              <button
+                key={f.path}
+                type="button"
+                className={`pill-btn ${activePath === f.path ? 'active' : ''}`}
+                onClick={() => handleSelect(f.path)}
+              >
+                {f.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="pill-btn"
+              onClick={handleOpenToday}
+              title="Open or create today's daily note"
+            >
+              <CalendarPlus size={12} />
+              Today
+            </button>
+          </div>
+
+          {error && <div className="inline-error">{error}</div>}
+
+          <div className="field-group" style={{ flex: 1 }}>
+            <label>{activePath}</label>
+            <textarea
+              className="code-textarea"
+              value={content}
+              disabled={loading}
+              onChange={(e) => setContent(e.target.value)}
+              placeholder={loading ? 'Loading...' : 'Empty Markdown file'}
+              style={{ flex: 1 }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span className="muted-note">Stored locally in data/{activePath}</span>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleSave}
+              disabled={saving || loading}
+            >
+              {savedNotice ? <Check size={14} /> : <Save size={14} />}
+              {savedNotice ? 'Saved' : saving ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+        </div>
+      </aside>
+    </div>
+  );
+};

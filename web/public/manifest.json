@@ -1,0 +1,17 @@
+{
+  "name": "Marimo Bot",
+  "short_name": "Marimo",
+  "description": "Calm, 100% local-first desktop companion tuned for MiniCPM5",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F7F6F2",
+  "theme_color": "#3D6B4E",
+  "icons": [
+    {
+      "src": "/marimo-logo.png",
+      "sizes": "994x1024",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+server/dist/
+web/dist/
+.DS_Store
+*.log
+
+# Runtime local data (preserve example templates)
+data/*.md
+data/notes/
+data/settings.json
+data/mcp.json

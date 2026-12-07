@@ -1,0 +1,32 @@
+{
+  "servers": [
+    {
+      "id": "filesystem",
+      "name": "Local Notes Folder",
+      "enabled": false,
+      "requireConfirm": true,
+      "transport": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "/path/to/allowed/folder"
+      ],
+      "enabledTools": {
+        "read_text_file": true,
+        "list_directory": true,
+        "write_file": true
+      }
+    },
+    {
+      "id": "remote-local-http",
+      "name": "Local HTTP MCP",
+      "enabled": false,
+      "requireConfirm": true,
+      "transport": "http",
+      "url": "http://127.0.0.1:4000/mcp",
+      "headers": {},
+      "enabledTools": {}
+    }
+  ]
+}

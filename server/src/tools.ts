@@ -1,0 +1,225 @@
+import {
+  appendDailyNote,
+  appendPinnedMemory,
+  appendReminder,
+  getLocalDateString,
+  readMemoryFile,
+  searchMarkdownFiles
+} from './memory.js';
+import type { McpConfig } from './config.js';
+import type { McpManager } from './mcp.js';
+
+export interface UnifiedTool {
+  name: string;
+  displayName: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  source: 'builtin' | 'mcp';
+  serverId?: string;
+  serverName?: string;
+  originalName?: string;
+  requireConfirm: boolean;
+  execute: (args: Record<string, unknown>) => Promise<string>;
+}
+
+export interface OpenAiToolDefinition {
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+
+export function getBuiltinTools(): UnifiedTool[] {
+  return [
+    {
+      name: 'jot_note',
+      displayName: 'jot_note',
+      description:
+        "Append a timestamped note to today's daily Markdown note, or save a pinned fact to MEMORY.md when pinned is true.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          text: {
+            type: 'string',
+            description: 'The note or fact text to save.'
+          },
+          pinned: {
+            type: 'boolean',
+            description: 'Set true to save a lasting fact into MEMORY.md instead of today’s daily note.'
+          },
+          date: {
+            type: 'string',
+            description: 'Optional YYYY-MM-DD date for daily notes (defaults to today).'
+          }
+        },
+        required: ['text'],
+        additionalProperties: false
+      },
+      source: 'builtin',
+      requireConfirm: false,
+      execute: async (args) => {
+        const text = typeof args.text === 'string' ? args.text.trim() : '';
+        if (!text) {
+          return 'Error: "text" is required.';
+        }
+        const pinned = Boolean(args.pinned);
+        if (pinned) {
+          const saved = await appendPinnedMemory(text);
+          return `Saved pinned fact to ${saved.file}: ${saved.entry}`;
+        }
+        const date = typeof args.date === 'string' ? args.date : undefined;
+        const saved = await appendDailyNote(text, date);
+        return `Added note to ${saved.file}: ${saved.entry}`;
+      }
+    },
+    {
+      name: 'read_notes',
+      displayName: 'read_notes',
+      description:
+        "Read today's note, a specific YYYY-MM-DD daily note, MEMORY.md, or REMINDERS.md.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          target: {
+            type: 'string',
+            description:
+              'What to read: "today", "memory" (MEMORY.md), "reminders" (REMINDERS.md), or a YYYY-MM-DD date.'
+          }
+        },
+        additionalProperties: false
+      },
+      source: 'builtin',
+      requireConfirm: false,
+      execute: async (args) => {
+        const rawTarget = typeof args.target === 'string' ? args.target.trim() : 'today';
+        const lower = rawTarget.toLowerCase();
+
+        let relPath: string;
+        if (!rawTarget || lower === 'today') {
+          relPath = `notes/${getLocalDateString()}.md`;
+        } else if (lower === 'memory' || lower === 'memory.md') {
+          relPath = 'MEMORY.md';
+        } else if (lower === 'reminders' || lower === 'reminders.md') {
+          relPath = 'REMINDERS.md';
+        } else if (/^\d{4}-\d{2}-\d{2}$/.test(rawTarget)) {
+          relPath = `notes/${rawTarget}.md`;
+        } else {
+          return `Invalid target "${rawTarget}". Use "today", "memory", "reminders", or YYYY-MM-DD.`;
+        }
+
+        const content = await readMemoryFile(relPath);
+        return content.trim()
+          ? `Contents of ${relPath}:\n\n${content}`
+          : `${relPath} does not exist yet or is empty.`;
+      }
+    },
+    {
+      name: 'add_reminder',
+      displayName: 'add_reminder',
+      description: 'Append a Markdown checklist reminder item (- [ ] task) to REMINDERS.md.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          task: {
+            type: 'string',
+            description: 'The reminder task description.'
+          },
+          due: {
+            type: 'string',
+            description: 'Optional due date or time note (e.g. "tomorrow 9am", "Friday").'
+          }
+        },
+        required: ['task'],
+        additionalProperties: false
+      },
+      source: 'builtin',
+      requireConfirm: false,
+      execute: async (args) => {
+        const task = typeof args.task === 'string' ? args.task.trim() : '';
+        if (!task) {
+          return 'Error: "task" is required.';
+        }
+        const due = typeof args.due === 'string' ? args.due : undefined;
+        const saved = await appendReminder(task, due);
+        return `Added reminder to ${saved.file}: ${saved.entry}`;
+      }
+    },
+    {
+      name: 'search_notes',
+      displayName: 'search_notes',
+      description:
+        'Case-insensitive keyword search across SOUL.md, MEMORY.md, REMINDERS.md, and all daily notes.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: 'Keyword or short phrase to search for.'
+          }
+        },
+        required: ['query'],
+        additionalProperties: false
+      },
+      source: 'builtin',
+      requireConfirm: false,
+      execute: async (args) => {
+        const query = typeof args.query === 'string' ? args.query.trim() : '';
+        if (!query) {
+          return 'Error: "query" is required.';
+        }
+        const matches = await searchMarkdownFiles(query);
+        if (matches.length === 0) {
+          return `No matches found for "${query}".`;
+        }
+        return matches.map((m) => `${m.file}:${m.line}: ${m.text}`).join('\n');
+      }
+    }
+  ];
+}
+
+export function getActiveTools(mcpManager: McpManager, mcpConfig: McpConfig): UnifiedTool[] {
+  const builtins = getBuiltinTools();
+  const usedNames = new Set(builtins.map((t) => t.name));
+  const allTools: UnifiedTool[] = [...builtins];
+
+  for (const server of mcpManager.getStatuses(mcpConfig)) {
+    if (!server.enabled || !server.connected) continue;
+    for (const mcpTool of server.tools) {
+      if (!mcpTool.enabled) continue;
+
+      let exposedName = mcpTool.name;
+      if (usedNames.has(exposedName)) {
+        exposedName = `${server.id}__${mcpTool.name}`;
+      }
+      usedNames.add(exposedName);
+
+      allTools.push({
+        name: exposedName,
+        displayName: mcpTool.name,
+        description: mcpTool.description || `MCP tool ${mcpTool.name} from ${server.name}`,
+        inputSchema: mcpTool.inputSchema,
+        source: 'mcp',
+        serverId: server.id,
+        serverName: server.name,
+        originalName: mcpTool.name,
+        requireConfirm: server.requireConfirm,
+        execute: (args) => mcpManager.callTool(server.id, mcpTool.name, args)
+      });
+    }
+  }
+
+  return allTools;
+}
+
+export function toOpenAiTools(tools: UnifiedTool[]): OpenAiToolDefinition[] {
+  return tools.map((t) => ({
+    type: 'function',
+    function: {
+      name: t.name,
+      description: t.description,
+      parameters: t.inputSchema
+    }
+  }));
+}

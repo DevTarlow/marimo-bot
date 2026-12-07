@@ -1,0 +1,20 @@
+{
+  "name": "marimo-bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Marimo Bot (MiniCPM Edition) - calm, 100% local-first desktop companion",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,web -c green,cyan \"npm --workspace=server run dev\" \"npm --workspace=web run dev\"",
+    "build": "npm --workspace=server run build && npm --workspace=web run build",
+    "typecheck": "npm --workspace=server run typecheck && npm --workspace=web run typecheck",
+    "start": "npm --workspace=server run start"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "typescript": "^7.0.2"
+  }
+}

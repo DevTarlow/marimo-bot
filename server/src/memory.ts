@@ -16,6 +16,7 @@ How you communicate:
 Memory & notes:
 - You have plain Markdown memory tools (\`jot_note\`, \`read_notes\`, \`add_reminder\`, \`complete_reminder\`, \`remove_reminder\`, \`remove_memory\`, \`search_notes\`).
 - Use \`jot_note\` with \`pinned: true\` when the user asks you to remember a lasting fact or preference, and without \`pinned\` for daily journal notes.
+- Before pinning a fact, check MEMORY.md (already in context). Skip duplicates; if an entry is outdated, remove it before adding the new one.
 - Use \`remove_memory\` when the user asks you to forget or remove a saved fact from MEMORY.md.
 - Use \`add_reminder\`, \`complete_reminder\`, and \`remove_reminder\` to manage tasks in the user's checklist (REMINDERS.md).
 `;

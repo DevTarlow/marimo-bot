@@ -170,16 +170,32 @@ export function getMemoryList(): Promise<{ files: MemoryFileEntry[] }> {
   return requestJson<{ files: MemoryFileEntry[] }>('/api/memory');
 }
 
-export function getMemoryFile(filePath: string): Promise<{ path: string; content: string }> {
+export function getMemoryFile(
+  filePath: string
+): Promise<{ path: string; content: string; isDefault?: boolean }> {
   const params = new URLSearchParams({ path: filePath });
-  return requestJson<{ path: string; content: string }>(`/api/memory/file?${params.toString()}`);
+  return requestJson<{ path: string; content: string; isDefault?: boolean }>(
+    `/api/memory/file?${params.toString()}`
+  );
 }
 
-export function saveMemoryFile(filePath: string, content: string): Promise<{ ok: boolean; path: string }> {
-  return requestJson<{ ok: boolean; path: string }>('/api/memory/file', {
+export function saveMemoryFile(
+  filePath: string,
+  content: string
+): Promise<{ ok: boolean; path: string; isDefault?: boolean }> {
+  return requestJson<{ ok: boolean; path: string; isDefault?: boolean }>('/api/memory/file', {
     method: 'PUT',
     body: JSON.stringify({ path: filePath, content })
   });
+}
+
+export function restoreDefaultSoul(): Promise<{ ok: boolean; file: string; content: string }> {
+  return requestJson<{ ok: boolean; file: string; content: string }>(
+    '/api/soul/restore-default',
+    {
+      method: 'POST'
+    }
+  );
 }
 
 export function clearCompletedReminders(): Promise<{

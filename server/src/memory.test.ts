@@ -106,3 +106,18 @@ describe('clearCompletedReminders', () => {
     assert.equal(afterStat.mtimeMs, beforeStat.mtimeMs);
   });
 });
+
+describe('restoreDefaultSoul', () => {
+  it('restores SOUL.md to DEFAULT_SOUL_MD after customization', async () => {
+    const soulPath = path.join(tmpDir, 'SOUL.md');
+    await memory.writeMemoryFile('SOUL.md', '# Custom Soul\n\nBe a pirate.\n');
+    assert.equal(memory.isDefaultSoulContent(await fs.readFile(soulPath, 'utf8')), false);
+
+    const result = await memory.restoreDefaultSoul();
+
+    assert.equal(result.file, 'SOUL.md');
+    assert.equal(result.content, memory.DEFAULT_SOUL_MD);
+    assert.equal(await fs.readFile(soulPath, 'utf8'), memory.DEFAULT_SOUL_MD);
+    assert.equal(memory.isDefaultSoulContent(result.content), true);
+  });
+});

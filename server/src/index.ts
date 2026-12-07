@@ -25,8 +25,10 @@ import {
   buildSystemPrompt,
   clearCompletedReminders,
   ensureDataDir,
+  isDefaultSoulContent,
   listMemoryFiles,
   readMemoryFile,
+  restoreDefaultSoul,
   writeMemoryFile
 } from './memory.js';
 import { getActiveTools, toOpenAiTools } from './tools.js';
@@ -94,7 +96,11 @@ app.get('/api/memory/file', async (req, res) => {
   try {
     const filePath = typeof req.query.path === 'string' ? req.query.path : '';
     const content = await readMemoryFile(filePath);
-    res.json({ path: filePath, content });
+    res.json({
+      path: filePath,
+      content,
+      ...(filePath.trim() === 'SOUL.md' ? { isDefault: isDefaultSoulContent(content) } : {})
+    });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }
@@ -108,9 +114,22 @@ app.put('/api/memory/file', async (req, res) => {
       return;
     }
     await writeMemoryFile(filePath, content);
-    res.json({ ok: true, path: filePath });
+    res.json({
+      ok: true,
+      path: filePath,
+      ...(filePath.trim() === 'SOUL.md' ? { isDefault: isDefaultSoulContent(content) } : {})
+    });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/soul/restore-default', async (_req, res) => {
+  try {
+    const result = await restoreDefaultSoul();
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });
 

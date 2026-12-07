@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarPlus, Check, Save, Trash2, X } from 'lucide-react';
+import { CalendarPlus, Check, RotateCcw, Save, Trash2, X } from 'lucide-react';
 import {
   clearCompletedReminders,
   getMemoryFile,
   getMemoryList,
+  restoreDefaultSoul,
   saveMemoryFile,
   type MemoryFileEntry
 } from '../lib/api';
@@ -37,12 +38,16 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [clearingCompleted, setClearingCompleted] = useState(false);
+  const [restoringSoul, setRestoringSoul] = useState(false);
+  const [soulIsDefault, setSoulIsDefault] = useState(true);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [restoredNotice, setRestoredNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const isDirty = content !== loadedContent;
   const hasCompletedReminders =
     activePath === 'REMINDERS.md' && /^\s*-\s*\[[xX]\](?:\s+.*)?$/m.test(content);
+  const isSoulAlreadyDefault = activePath === 'SOUL.md' && soulIsDefault && !isDirty;
 
   const loadListAndFile = async (targetPath: string, background = false) => {
     if (!background) {
@@ -54,6 +59,9 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
       setFiles(list.files);
       const fileData = await getMemoryFile(targetPath);
       setActivePath(targetPath);
+      if (targetPath === 'SOUL.md' && typeof fileData.isDefault === 'boolean') {
+        setSoulIsDefault(fileData.isDefault);
+      }
       if (background && isDirty) {
         if (fileData.content !== loadedContent) {
           setDiskChanged(true);
@@ -75,6 +83,7 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
   useEffect(() => {
     if (open) {
       setSavedNotice(false);
+      setRestoredNotice(false);
       setDiskChanged(false);
       setActivePath(initialPath);
       loadListAndFile(initialPath, false);
@@ -93,10 +102,14 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
     setLoading(true);
     setError(null);
     setSavedNotice(false);
+    setRestoredNotice(false);
     setDiskChanged(false);
     try {
       const data = await getMemoryFile(filePath);
       setActivePath(filePath);
+      if (filePath === 'SOUL.md' && typeof data.isDefault === 'boolean') {
+        setSoulIsDefault(data.isDefault);
+      }
       setContent(data.content);
       setLoadedContent(data.content);
     } catch (err) {
@@ -122,7 +135,10 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
     setSaving(true);
     setError(null);
     try {
-      await saveMemoryFile(activePath, content);
+      const saved = await saveMemoryFile(activePath, content);
+      if (activePath === 'SOUL.md' && typeof saved.isDefault === 'boolean') {
+        setSoulIsDefault(saved.isDefault);
+      }
       const list = await getMemoryList();
       setFiles(list.files);
       setLoadedContent(content);
@@ -133,6 +149,27 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleRestoreDefaultSoul = async () => {
+    setRestoringSoul(true);
+    setError(null);
+    setSavedNotice(false);
+    try {
+      const restored = await restoreDefaultSoul();
+      const list = await getMemoryList();
+      setFiles(list.files);
+      setContent(restored.content);
+      setLoadedContent(restored.content);
+      setSoulIsDefault(true);
+      setDiskChanged(false);
+      setRestoredNotice(true);
+      setTimeout(() => setRestoredNotice(false), 1800);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRestoringSoul(false);
     }
   };
 
@@ -203,6 +240,22 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
           <div className="field-group" style={{ flex: 1 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <label>{activePath}</label>
+              {activePath === 'SOUL.md' && (
+                <button
+                  type="button"
+                  className="mini-action-btn"
+                  onClick={handleRestoreDefaultSoul}
+                  disabled={loading || saving || restoringSoul || isSoulAlreadyDefault}
+                  title="Restore data/SOUL.md to the built-in default"
+                >
+                  {restoredNotice ? <Check size={11} /> : <RotateCcw size={11} />}
+                  {restoredNotice
+                    ? 'Restored'
+                    : restoringSoul
+                      ? 'Restoring...'
+                      : 'Restore default'}
+                </button>
+              )}
               {activePath === 'REMINDERS.md' && (
                 <button
                   type="button"
@@ -232,7 +285,7 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
               type="button"
               className="btn btn-primary"
               onClick={handleSave}
-              disabled={saving || loading}
+              disabled={saving || loading || restoringSoul}
             >
               {savedNotice ? <Check size={14} /> : <Save size={14} />}
               {savedNotice ? 'Saved' : saving ? 'Saving...' : 'Save'}

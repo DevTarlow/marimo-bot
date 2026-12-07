@@ -136,6 +136,15 @@ export async function writeMemoryFile(relPath: string, content: string): Promise
   await fs.writeFile(fullPath, content, 'utf8');
 }
 
+export function isDefaultSoulContent(content: string): boolean {
+  return content === DEFAULT_SOUL_MD;
+}
+
+export async function restoreDefaultSoul(): Promise<{ file: string; content: string }> {
+  await writeMemoryFile('SOUL.md', DEFAULT_SOUL_MD);
+  return { file: 'SOUL.md', content: DEFAULT_SOUL_MD };
+}
+
 export async function appendDailyNote(text: string, dateStr?: string): Promise<{ file: string; entry: string }> {
   await ensureDataDir();
   const targetDate =

@@ -625,7 +625,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   {msg.content.length > 0 && (
                     <button
                       type="button"
-                      className="msg-action-btn"
+                      className={`msg-action-btn ${copiedMsgId === msg.id ? 'copied' : ''}`}
                       onClick={() => handleCopyMessage(msg.id, msg.content)}
                       title="Copy message"
                       aria-label="Copy message"

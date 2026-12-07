@@ -612,13 +612,7 @@ select {
   flex-wrap: wrap;
   gap: 8px;
   padding: 0 2px;
-  opacity: 0.72;
-  transition: opacity 0.15s ease;
-}
-
-.msg-row:hover .msg-meta-actions,
-.msg-row:focus-within .msg-meta-actions {
-  opacity: 1;
+  margin-top: -2px;
 }
 
 .msg-action-btn,
@@ -633,21 +627,50 @@ select {
   font-size: 11.5px;
   color: var(--text-muted);
   cursor: pointer;
+  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
 
-.msg-action-btn:hover:not(:disabled) {
+.msg-action-btn {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.msg-row:hover .msg-action-btn,
+.msg-row:focus-within .msg-action-btn,
+.msg-action-btn.copied {
+  opacity: 0.85;
+  pointer-events: auto;
+}
+
+.msg-row:hover .msg-action-btn:hover:not(:disabled),
+.msg-row:focus-within .msg-action-btn:hover:not(:disabled) {
+  opacity: 1;
   color: var(--text);
   background: var(--surface-muted);
 }
 
-.msg-action-btn:disabled {
+.msg-row:hover .msg-action-btn:disabled,
+.msg-row:focus-within .msg-action-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+@media (hover: none) {
+  .msg-action-btn {
+    opacity: 0.78;
+    pointer-events: auto;
+  }
 }
 
 .msg-action-link {
   color: var(--moss);
   font-weight: 550;
+  opacity: 0.85;
+}
+
+.msg-row:hover .msg-action-link,
+.msg-action-link:hover {
+  opacity: 1;
 }
 
 .msg-action-link:hover {

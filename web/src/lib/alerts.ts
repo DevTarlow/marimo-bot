@@ -1,4 +1,4 @@
-import type { ScheduledReminder } from './api';
+import type { NotificationSound, ScheduledReminder } from './api';
 
 let audioCtx: AudioContext | null = null;
 let audioUnlocked = false;
@@ -12,7 +12,9 @@ export function getNotificationPermission(): NotificationPermission | 'unsupport
 
 export async function unlockAudio(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
-  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  const Ctx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctx) return false;
 
   try {
@@ -43,26 +45,61 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   }
 }
 
-export async function playReminderChime(): Promise<void> {
+interface ToneSpec {
+  freq: number;
+  start: number;
+  dur: number;
+  type?: OscillatorType;
+  gainScale?: number;
+}
+
+function getSoundTones(sound: NotificationSound): ToneSpec[] {
+  switch (sound) {
+    case 'bell':
+      return [
+        { freq: 440, start: 0, dur: 0.45, type: 'sine', gainScale: 1 },
+        { freq: 880, start: 0, dur: 0.25, type: 'sine', gainScale: 0.35 }
+      ];
+    case 'soft-ping':
+      return [{ freq: 587.33, start: 0, dur: 0.2, type: 'triangle', gainScale: 0.9 }];
+    case 'chime':
+      return [
+        { freq: 523.25, start: 0, dur: 0.22, type: 'sine', gainScale: 0.9 },
+        { freq: 659.25, start: 0.14, dur: 0.34, type: 'sine', gainScale: 1 }
+      ];
+    case 'none':
+      return [];
+  }
+}
+
+export async function playReminderChime(
+  sound: NotificationSound = 'chime',
+  volume = 70
+): Promise<void> {
+  if (sound === 'none' || volume <= 0) return;
   if (!audioCtx || !audioUnlocked) return;
+
+  const tones = getSoundTones(sound);
+  if (tones.length === 0) return;
+
+  const clampedVol = Math.min(100, Math.max(0, volume));
+  const basePeakGain = (clampedVol / 100) * 0.14;
+
   try {
     if (audioCtx.state === 'suspended') {
       await audioCtx.resume();
     }
     const now = audioCtx.currentTime;
-    const tones = [
-      { freq: 523.25, start: 0, dur: 0.22 },
-      { freq: 659.25, start: 0.14, dur: 0.34 }
-    ];
 
     for (const tone of tones) {
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
-      osc.type = 'sine';
+      osc.type = tone.type ?? 'sine';
       osc.frequency.setValueAtTime(tone.freq, now + tone.start);
 
+      const peak = Math.max(0.0002, basePeakGain * (tone.gainScale ?? 1));
       gain.gain.setValueAtTime(0.0001, now + tone.start);
-      gain.gain.exponentialRampToValueAtTime(0.065, now + tone.start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(peak, now + tone.start + 0.025);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + tone.start + tone.dur);
 
       osc.connect(gain);
@@ -72,6 +109,16 @@ export async function playReminderChime(): Promise<void> {
     }
   } catch {
     // ignore audio playback restrictions
+  }
+}
+
+export async function previewReminderSound(
+  sound: NotificationSound,
+  volume: number
+): Promise<void> {
+  const unlocked = await unlockAudio();
+  if (unlocked) {
+    await playReminderChime(sound, volume);
   }
 }
 

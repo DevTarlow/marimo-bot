@@ -22,6 +22,8 @@ export interface SamplingOverrides {
   presence_penalty?: number;
 }
 
+export type NotificationSound = 'chime' | 'bell' | 'soft-ping' | 'none';
+
 export interface AppSettings {
   endpoint: string;
   model: string;
@@ -29,6 +31,8 @@ export interface AppSettings {
   useCustomSampling: boolean;
   samplingOverrides: SamplingOverrides;
   theme: 'light' | 'dark-moss';
+  notificationSound: NotificationSound;
+  notificationVolume: number;
 }
 
 export interface McpServerConfig {
@@ -56,7 +60,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   enableThinking: false,
   useCustomSampling: false,
   samplingOverrides: {},
-  theme: 'light'
+  theme: 'light',
+  notificationSound: 'chime',
+  notificationVolume: 70
 };
 
 export const DEFAULT_MCP_CONFIG: McpConfig = {
@@ -73,6 +79,20 @@ function sanitizeNumber(value: unknown): number | undefined {
     return value;
   }
   return undefined;
+}
+
+function sanitizeNotificationSound(value: unknown): NotificationSound {
+  if (value === 'chime' || value === 'bell' || value === 'soft-ping' || value === 'none') {
+    return value;
+  }
+  return DEFAULT_SETTINGS.notificationSound;
+}
+
+function sanitizeNotificationVolume(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.round(Math.min(100, Math.max(0, value)));
+  }
+  return DEFAULT_SETTINGS.notificationVolume;
 }
 
 export function sanitizeSettings(raw: Partial<AppSettings> & Record<string, unknown>): AppSettings {
@@ -114,7 +134,9 @@ export function sanitizeSettings(raw: Partial<AppSettings> & Record<string, unkn
         : DEFAULT_SETTINGS.enableThinking,
     useCustomSampling,
     samplingOverrides,
-    theme: raw.theme === 'dark-moss' ? 'dark-moss' : 'light'
+    theme: raw.theme === 'dark-moss' ? 'dark-moss' : 'light',
+    notificationSound: sanitizeNotificationSound(raw.notificationSound),
+    notificationVolume: sanitizeNotificationVolume(raw.notificationVolume)
   };
 }
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { Plus, RefreshCw, Trash2, Volume2, X } from 'lucide-react';
 import {
   getLlmStatus,
   getMcpState,
@@ -9,8 +9,10 @@ import {
   type AppSettings,
   type LlmStatus,
   type McpServerConfig,
-  type McpStateResponse
+  type McpStateResponse,
+  type NotificationSound
 } from '../lib/api';
+import { previewReminderSound } from '../lib/alerts';
 
 interface SettingsModalProps {
   open: boolean;
@@ -44,6 +46,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [model, setModel] = useState(settings.model);
   const [enableThinking, setEnableThinking] = useState(settings.enableThinking);
   const [theme, setTheme] = useState<'light' | 'dark-moss'>(settings.theme);
+  const [notificationSound, setNotificationSound] = useState<NotificationSound>(
+    settings.notificationSound
+  );
+  const [notificationVolume, setNotificationVolume] = useState<number>(settings.notificationVolume);
   const [useCustomSampling, setUseCustomSampling] = useState(settings.useCustomSampling);
   const [temperatureStr, setTemperatureStr] = useState(
     settings.samplingOverrides.temperature !== undefined
@@ -89,6 +95,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setModel(settings.model);
     setEnableThinking(settings.enableThinking);
     setTheme(settings.theme);
+    setNotificationSound(settings.notificationSound);
+    setNotificationVolume(settings.notificationVolume);
     setUseCustomSampling(settings.useCustomSampling);
     setTemperatureStr(
       settings.samplingOverrides.temperature !== undefined
@@ -155,6 +163,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setTheme(nextTheme);
     try {
       const updated = await updateSettings({ theme: nextTheme });
+      onSettingsUpdated(updated);
+    } catch {
+      // keep optimistic selection if save fails
+    }
+  };
+
+  const handleNotificationUpdate = async (
+    patch: Partial<Pick<AppSettings, 'notificationSound' | 'notificationVolume'>>
+  ) => {
+    if (patch.notificationSound !== undefined) {
+      setNotificationSound(patch.notificationSound);
+    }
+    if (patch.notificationVolume !== undefined) {
+      setNotificationVolume(patch.notificationVolume);
+    }
+    try {
+      const updated = await updateSettings(patch);
       onSettingsUpdated(updated);
     } catch {
       // keep optimistic selection if save fails
@@ -500,6 +525,78 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span className="theme-swatch dark-moss" />
                   <span>Dark Moss</span>
                 </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Reminder Alerts */}
+          <div className="section-card">
+            <div className="section-title-row">
+              <h4>Reminder Alerts</h4>
+              <button
+                type="button"
+                className="btn"
+                disabled={notificationSound === 'none' || notificationVolume <= 0}
+                onClick={() => void previewReminderSound(notificationSound, notificationVolume)}
+              >
+                <Volume2 size={13} />
+                Preview
+              </button>
+            </div>
+
+            <div className="grid-2">
+              <div className="field-group">
+                <label htmlFor="reminder-sound-select">Notification sound</label>
+                <select
+                  id="reminder-sound-select"
+                  className="text-input"
+                  value={notificationSound}
+                  onChange={(e) =>
+                    void handleNotificationUpdate({
+                      notificationSound: e.target.value as NotificationSound
+                    })
+                  }
+                >
+                  <option value="chime">Gentle chime</option>
+                  <option value="bell">Warm bell</option>
+                  <option value="soft-ping">Soft ping</option>
+                  <option value="none">None (silent)</option>
+                </select>
+              </div>
+
+              <div className="field-group">
+                <label htmlFor="reminder-volume-range">
+                  Volume ({notificationSound === 'none' ? 'Muted' : `${notificationVolume}%`})
+                </label>
+                <input
+                  id="reminder-volume-range"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  disabled={notificationSound === 'none'}
+                  value={notificationVolume}
+                  onChange={(e) => {
+                    const nextVol = Number(e.target.value);
+                    setNotificationVolume(nextVol);
+                  }}
+                  onMouseUp={(e) =>
+                    void handleNotificationUpdate({
+                      notificationVolume: Number((e.target as HTMLInputElement).value)
+                    })
+                  }
+                  onTouchEnd={(e) =>
+                    void handleNotificationUpdate({
+                      notificationVolume: Number((e.target as HTMLInputElement).value)
+                    })
+                  }
+                  onKeyUp={(e) =>
+                    void handleNotificationUpdate({
+                      notificationVolume: Number((e.target as HTMLInputElement).value)
+                    })
+                  }
+                  style={{ width: '100%', accentColor: 'var(--moss)', marginTop: 6 }}
+                />
               </div>
             </div>
           </div>

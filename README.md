@@ -65,7 +65,7 @@ Toggle the **Thinking** pill in the top bar anytime. By default, Marimo sends Op
 | `PORT` | `3456` | Server port. |
 | `MARIMO_DATA_DIR` | `data/` at the repo root | Directory for memory, notes, and config. A relative value resolves from the process working directory. |
 | `VITE_API_URL` | `http://127.0.0.1:3456` | Base URL the web app calls. Read when Vite starts or builds. |
-| `data/settings.json` | generated defaults | Endpoint, model ID, default thinking mode, sampling overrides, theme. |
+| `data/settings.json` | generated defaults | Endpoint, model ID, default thinking mode, sampling overrides, theme, reminder alert sound & volume. |
 | `data/mcp.json` | `{"servers":[]}` | MCP servers, enabled tools, and confirmation overrides. |
 
 ## Data and state
@@ -74,7 +74,7 @@ Everything the bot knows lives in `data/`:
 
 - `SOUL.md`: system persona and behavior rules.
 - `MEMORY.md`: pinned facts.
-- `REMINDERS.md`: Markdown checklist (optional `@YYYY-MM-DD HH:MM` local timestamps trigger in-app banners, browser notifications, and a soft chime without waking the model).
+- `REMINDERS.md`: Markdown checklist (optional `@YYYY-MM-DD HH:MM` local timestamps trigger in-app banners, a chat reminder message, browser notifications, and a configurable Web Audio alert without waking the model).
 - `reminder-state.json`: tracks already-notified reminder occurrences.
 - `notes/YYYY-MM-DD.md`: daily notes, one file per day.
 - `skills/*/SKILL.md`: personal on-demand skills with YAML frontmatter (`name`, `description`). Only a 1-line catalog stays in context; `load_skill` loads full instructions when needed. See `skills.example/` for starter templates.
@@ -123,7 +123,7 @@ Marimo has no built-in URL fetcher or web crawler. If you want opt-in page fetch
 
 ```bash
 npm run typecheck   # Typecheck server/ and web/
-npm test            # Run server unit tests
+npm test            # Run server and web unit tests
 npm run build       # Build server/dist/ and static web/dist/
 npm run start       # Run the compiled API (node server/dist/index.js)
 ```

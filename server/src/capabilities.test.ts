@@ -7,6 +7,7 @@ import { after, before, describe, it } from 'node:test';
 const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'marimo-capabilities-test-'));
 process.env.MARIMO_DATA_DIR = tmpDir;
 
+const config = await import('./config.js');
 const memory = await import('./memory.js');
 const skills = await import('./skills.js');
 const reminders = await import('./reminders.js');
@@ -60,6 +61,50 @@ describe('SKILL.md frontmatter parsing and load_skill', () => {
 
     const missing = await loadSkillTool.execute({ name: 'nonexistent-skill' });
     assert.ok(missing.includes('Available skills: quick-standup'));
+  });
+
+  it('rejects path traversal and symlinks outside data/skills and caps long skill bodies', async () => {
+    const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), 'marimo-outside-skill-'));
+    try {
+      await fs.writeFile(
+        path.join(outsideDir, 'SKILL.md'),
+        '---\nname: escaped\ndescription: Should never load.\n---\n\nTOP_SECRET\n',
+        'utf8'
+      );
+
+      const symlinkDir = path.join(tmpDir, 'skills', 'symlinked-dir');
+      await fs.symlink(outsideDir, symlinkDir);
+
+      const fileSymlinkDir = path.join(tmpDir, 'skills', 'symlinked-file');
+      await fs.mkdir(fileSymlinkDir, { recursive: true });
+      await fs.symlink(path.join(outsideDir, 'SKILL.md'), path.join(fileSymlinkDir, 'SKILL.md'));
+
+      assert.equal(await skills.loadSkillByName('../MEMORY.md'), null);
+      assert.equal(await skills.loadSkillByName('quick-standup/../../MEMORY.md'), null);
+      assert.equal(await skills.loadSkillByName('symlinked-dir'), null);
+      assert.equal(await skills.loadSkillByName('symlinked-file'), null);
+      assert.equal(await skills.loadSkillByName('escaped'), null);
+
+      const listedNames = (await skills.listSkills()).map((s) => s.name);
+      assert.equal(listedNames.includes('escaped'), false);
+
+      const hugeDir = path.join(tmpDir, 'skills', 'huge-skill');
+      await fs.mkdir(hugeDir, { recursive: true });
+      const longBody = 'A'.repeat(skills.MAX_SKILL_BODY_CHARS + 500);
+      await fs.writeFile(
+        path.join(hugeDir, 'SKILL.md'),
+        `---\nname: huge-skill\ndescription: Oversized skill.\n---\n\n${longBody}\n`,
+        'utf8'
+      );
+
+      const loadedHuge = await skills.loadSkillByName('huge-skill');
+      assert.ok(loadedHuge);
+      assert.equal(loadedHuge.truncated, true);
+      assert.ok(loadedHuge.body.includes('[Truncated: skill body exceeded'));
+      assert.ok(loadedHuge.body.length < longBody.length);
+    } finally {
+      await fs.rm(outsideDir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -149,5 +194,48 @@ describe('due reminders, notified-state deduplication, and snooze', () => {
     assert.equal(result.yesterdayFile, `notes/${yStr}.md`);
     assert.ok(result.greeting?.includes('Reminder due: Take dog out.'));
     assert.ok(result.greeting?.includes(`Yesterday (${yStr}): Wrapped up local MCP setup.`));
+  });
+
+  it('serializes concurrent checkDueReminders calls so newlyDue only fires once', async () => {
+    await fs.rm(reminders.REMINDER_STATE_PATH, { force: true });
+    await memory.writeMemoryFile(
+      'REMINDERS.md',
+      '# Reminders\n\n- [ ] Concurrent test @2026-12-08 10:00\n'
+    );
+
+    const checkTime = new Date(2026, 11, 8, 10, 1, 0, 0);
+    const [a, b, c] = await Promise.all([
+      reminders.checkDueReminders(checkTime),
+      reminders.checkDueReminders(checkTime),
+      reminders.checkDueReminders(checkTime)
+    ]);
+
+    const totalNewlyDue = a.newlyDue.length + b.newlyDue.length + c.newlyDue.length;
+    assert.equal(totalNewlyDue, 1);
+    assert.equal(a.due.length, 1);
+    assert.equal(b.due.length, 1);
+    assert.equal(c.due.length, 1);
+  });
+});
+
+describe('settings notification sound and volume sanitization', () => {
+  it('defaults and clamps notificationSound and notificationVolume', () => {
+    const defaults = config.sanitizeSettings({});
+    assert.equal(defaults.notificationSound, 'chime');
+    assert.equal(defaults.notificationVolume, 70);
+
+    const custom = config.sanitizeSettings({
+      notificationSound: 'bell',
+      notificationVolume: 140
+    });
+    assert.equal(custom.notificationSound, 'bell');
+    assert.equal(custom.notificationVolume, 100);
+
+    const invalid = config.sanitizeSettings({
+      notificationSound: 'airhorn' as unknown as 'chime',
+      notificationVolume: -25
+    });
+    assert.equal(invalid.notificationSound, 'chime');
+    assert.equal(invalid.notificationVolume, 0);
   });
 });

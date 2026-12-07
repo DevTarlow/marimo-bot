@@ -8,6 +8,8 @@ export interface SamplingOverrides {
   presence_penalty?: number;
 }
 
+export type NotificationSound = 'chime' | 'bell' | 'soft-ping' | 'none';
+
 export interface AppSettings {
   endpoint: string;
   model: string;
@@ -15,6 +17,8 @@ export interface AppSettings {
   useCustomSampling: boolean;
   samplingOverrides: SamplingOverrides;
   theme: 'light' | 'dark-moss';
+  notificationSound: NotificationSound;
+  notificationVolume: number;
 }
 
 export interface LlmStatus {

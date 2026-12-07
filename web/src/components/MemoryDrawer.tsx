@@ -39,6 +39,7 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
   const [saving, setSaving] = useState(false);
   const [clearingCompleted, setClearingCompleted] = useState(false);
   const [restoringSoul, setRestoringSoul] = useState(false);
+  const [confirmRestoreSoul, setConfirmRestoreSoul] = useState(false);
   const [soulIsDefault, setSoulIsDefault] = useState(true);
   const [savedNotice, setSavedNotice] = useState(false);
   const [restoredNotice, setRestoredNotice] = useState(false);
@@ -84,6 +85,7 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
     if (open) {
       setSavedNotice(false);
       setRestoredNotice(false);
+      setConfirmRestoreSoul(false);
       setDiskChanged(false);
       setActivePath(initialPath);
       loadListAndFile(initialPath, false);
@@ -103,6 +105,7 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
     setError(null);
     setSavedNotice(false);
     setRestoredNotice(false);
+    setConfirmRestoreSoul(false);
     setDiskChanged(false);
     try {
       const data = await getMemoryFile(filePath);
@@ -153,6 +156,11 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
   };
 
   const handleRestoreDefaultSoul = async () => {
+    if (!confirmRestoreSoul) {
+      setConfirmRestoreSoul(true);
+      return;
+    }
+    setConfirmRestoreSoul(false);
     setRestoringSoul(true);
     setError(null);
     setSavedNotice(false);
@@ -241,20 +249,38 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <label>{activePath}</label>
               {activePath === 'SOUL.md' && (
-                <button
-                  type="button"
-                  className="mini-action-btn"
-                  onClick={handleRestoreDefaultSoul}
-                  disabled={loading || saving || restoringSoul || isSoulAlreadyDefault}
-                  title="Restore data/SOUL.md to the built-in default"
-                >
-                  {restoredNotice ? <Check size={11} /> : <RotateCcw size={11} />}
-                  {restoredNotice
-                    ? 'Restored'
-                    : restoringSoul
-                      ? 'Restoring...'
-                      : 'Restore default'}
-                </button>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  {confirmRestoreSoul && (
+                    <button
+                      type="button"
+                      className="mini-action-btn"
+                      onClick={() => setConfirmRestoreSoul(false)}
+                      disabled={restoringSoul}
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`mini-action-btn ${confirmRestoreSoul ? 'btn-danger' : ''}`}
+                    onClick={handleRestoreDefaultSoul}
+                    disabled={loading || saving || restoringSoul || isSoulAlreadyDefault}
+                    title={
+                      confirmRestoreSoul
+                        ? 'Click again to overwrite data/SOUL.md with the built-in default'
+                        : 'Restore data/SOUL.md to the built-in default'
+                    }
+                  >
+                    {restoredNotice ? <Check size={11} /> : <RotateCcw size={11} />}
+                    {restoredNotice
+                      ? 'Restored'
+                      : restoringSoul
+                        ? 'Restoring...'
+                        : confirmRestoreSoul
+                          ? 'Confirm restore?'
+                          : 'Restore default'}
+                  </button>
+                </div>
               )}
               {activePath === 'REMINDERS.md' && (
                 <button

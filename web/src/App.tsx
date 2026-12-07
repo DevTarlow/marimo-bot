@@ -43,8 +43,18 @@ const FALLBACK_SETTINGS: AppSettings = {
   enableThinking: false,
   useCustomSampling: false,
   samplingOverrides: {},
-  theme: 'light'
+  theme: 'light',
+  notificationSound: 'chime',
+  notificationVolume: 70
 };
+
+function formatReminderAlertMessage(items: ScheduledReminder[]): string {
+  if (items.length === 1) {
+    return `Reminder due: ${items[0].task} (${items[0].dueLabel}).`;
+  }
+  const lines = items.map((item) => `- ${item.task} (${item.dueLabel})`);
+  return `Reminders due now:\n${lines.join('\n')}`;
+}
 
 function makeId(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -126,6 +136,10 @@ export const App: React.FC = () => {
   const currentRunIdRef = useRef<string | null>(null);
   const settledTimerRef = useRef<number | null>(null);
   const promptedAlertsRef = useRef(false);
+  const pollingDueRef = useRef(false);
+  const notifiedInSessionRef = useRef<Set<string>>(new Set());
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
   const triggerSettledOrb = useCallback(() => {
     setOrbSettled(true);
@@ -149,17 +163,41 @@ export const App: React.FC = () => {
   }, []);
 
   const pollDueReminders = useCallback(async () => {
+    if (pollingDueRef.current) return;
+    pollingDueRef.current = true;
     try {
       const resp = await getDueReminders();
       setDueReminders(resp.due);
-      if (resp.newlyDue.length > 0) {
-        void playReminderChime();
-        showDueNotifications(resp.newlyDue, () => {
+      const freshItems = resp.newlyDue.filter((item) => !notifiedInSessionRef.current.has(item.id));
+      const activeIds = new Set(resp.due.map((d) => d.id));
+      for (const id of notifiedInSessionRef.current) {
+        if (!activeIds.has(id)) {
+          notifiedInSessionRef.current.delete(id);
+        }
+      }
+      if (freshItems.length > 0) {
+        for (const item of freshItems) {
+          notifiedInSessionRef.current.add(item.id);
+        }
+        const currentSettings = settingsRef.current;
+        void playReminderChime(
+          currentSettings.notificationSound,
+          currentSettings.notificationVolume
+        );
+        showDueNotifications(freshItems, () => {
           window.focus();
         });
+        const alertMsg: UiMessage = {
+          id: makeId(),
+          role: 'assistant',
+          content: formatReminderAlertMessage(freshItems)
+        };
+        setMessages((prev) => [...prev, alertMsg]);
       }
     } catch {
       // ignore if backend is unavailable
+    } finally {
+      pollingDueRef.current = false;
     }
   }, []);
 

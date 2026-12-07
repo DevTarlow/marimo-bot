@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DATA_DIR } from './config.js';
@@ -105,12 +106,23 @@ async function readReminderState(): Promise<ReminderState> {
 
 async function writeReminderState(state: ReminderState): Promise<void> {
   await fs.mkdir(path.dirname(REMINDER_STATE_PATH), { recursive: true });
-  const tmpPath = `${REMINDER_STATE_PATH}.tmp`;
+  const tmpPath = `${REMINDER_STATE_PATH}.${crypto.randomUUID()}.tmp`;
   await fs.writeFile(tmpPath, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
   await fs.rename(tmpPath, REMINDER_STATE_PATH);
 }
 
-export async function checkDueReminders(now = new Date()): Promise<{
+let reminderCheckChain: Promise<unknown> = Promise.resolve();
+
+export function checkDueReminders(now = new Date()): Promise<{
+  due: ScheduledReminder[];
+  newlyDue: ScheduledReminder[];
+}> {
+  const run = reminderCheckChain.then(() => checkDueRemindersUnsafe(now));
+  reminderCheckChain = run.catch(() => undefined);
+  return run;
+}
+
+async function checkDueRemindersUnsafe(now = new Date()): Promise<{
   due: ScheduledReminder[];
   newlyDue: ScheduledReminder[];
 }> {

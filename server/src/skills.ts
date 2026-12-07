@@ -2,6 +2,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { SKILLS_DIR } from './config.js';
 
+export const MAX_SKILL_BODY_CHARS = 8000;
+export const MAX_SKILL_DESCRIPTION_CHARS = 200;
+
 export interface SkillMetadata {
   name: string;
   description: string;
@@ -11,6 +14,7 @@ export interface SkillMetadata {
 
 export interface ParsedSkill extends SkillMetadata {
   body: string;
+  truncated?: boolean;
 }
 
 function unquoteYamlValue(raw: string): string {
@@ -22,6 +26,64 @@ function unquoteYamlValue(raw: string): string {
     return trimmed.slice(1, -1).trim();
   }
   return trimmed;
+}
+
+function isSafeSkillSegment(segment: string): boolean {
+  const trimmed = segment.trim();
+  if (!trimmed || trimmed === '.' || trimmed === '..') return false;
+  if (trimmed.includes('/') || trimmed.includes('\\') || trimmed.includes('\0')) return false;
+  return !trimmed.includes('..');
+}
+
+async function resolveContainedSkillPath(dirName: string): Promise<string | null> {
+  if (!isSafeSkillSegment(dirName)) {
+    return null;
+  }
+
+  let realSkillsDir: string;
+  try {
+    realSkillsDir = await fs.realpath(SKILLS_DIR);
+  } catch {
+    return null;
+  }
+
+  const candidateDir = path.join(SKILLS_DIR, dirName);
+  const candidateFile = path.join(candidateDir, 'SKILL.md');
+
+  try {
+    const [dirStat, fileStat, realDir, realFile] = await Promise.all([
+      fs.lstat(candidateDir),
+      fs.lstat(candidateFile),
+      fs.realpath(candidateDir),
+      fs.realpath(candidateFile)
+    ]);
+
+    if (dirStat.isSymbolicLink() || fileStat.isSymbolicLink()) {
+      return null;
+    }
+
+    const prefix = realSkillsDir.endsWith(path.sep) ? realSkillsDir : `${realSkillsDir}${path.sep}`;
+    if (!realDir.startsWith(prefix) || !realFile.startsWith(prefix)) {
+      return null;
+    }
+
+    return realFile;
+  } catch {
+    return null;
+  }
+}
+
+export function capSkillBody(body: string, maxChars = MAX_SKILL_BODY_CHARS): {
+  body: string;
+  truncated: boolean;
+} {
+  if (body.length <= maxChars) {
+    return { body, truncated: false };
+  }
+  return {
+    body: `${body.slice(0, maxChars).trimEnd()}\n\n[Truncated: skill body exceeded ${maxChars} character limit.]`,
+    truncated: true
+  };
 }
 
 export function parseSkillMarkdown(
@@ -97,12 +159,14 @@ export async function listSkills(): Promise<SkillMetadata[]> {
 
   const skills: SkillMetadata[] = [];
   const sortedDirs = entries
-    .filter((entry) => entry.isDirectory())
+    .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
     .map((entry) => entry.name)
     .sort((a, b) => a.localeCompare(b));
 
   for (const dirName of sortedDirs) {
-    const skillPath = path.join(SKILLS_DIR, dirName, 'SKILL.md');
+    const skillPath = await resolveContainedSkillPath(dirName);
+    if (!skillPath) continue;
+
     try {
       const raw = await fs.readFile(skillPath, 'utf8');
       const parsed = parseSkillMarkdown(raw, dirName);
@@ -123,29 +187,42 @@ export async function listSkills(): Promise<SkillMetadata[]> {
 }
 
 export async function loadSkillByName(name: string): Promise<ParsedSkill | null> {
-  const needle = name.trim().toLowerCase();
-  if (!needle) return null;
+  const trimmed = name.trim();
+  if (!trimmed || /[/\\]|\.\./.test(trimmed) || trimmed.includes('\0')) {
+    return null;
+  }
 
+  const needle = trimmed.toLowerCase();
   const skills = await listSkills();
   const match = skills.find(
     (s) => s.name.toLowerCase() === needle || s.dirName.toLowerCase() === needle
   );
   if (!match) return null;
 
-  const fullPath = path.join(SKILLS_DIR, match.dirName, 'SKILL.md');
-  const raw = await fs.readFile(fullPath, 'utf8');
+  const containedPath = await resolveContainedSkillPath(match.dirName);
+  if (!containedPath) return null;
+
+  const raw = await fs.readFile(containedPath, 'utf8');
   const parsed = parseSkillMarkdown(raw, match.dirName);
   if (!parsed) return null;
 
+  const capped = capSkillBody(parsed.body);
   return {
     ...match,
-    body: parsed.body
+    body: capped.body,
+    truncated: capped.truncated
   };
 }
 
 export function formatSkillCatalog(skills: SkillMetadata[]): string {
   if (skills.length === 0) return '';
-  const lines = skills.map((s) => `- ${s.name}: ${s.description}`);
+  const lines = skills.map((s) => {
+    const desc =
+      s.description.length > MAX_SKILL_DESCRIPTION_CHARS
+        ? `${s.description.slice(0, MAX_SKILL_DESCRIPTION_CHARS - 3).trimEnd()}...`
+        : s.description;
+    return `- ${s.name}: ${desc}`;
+  });
   return [
     '## Skills (on demand)',
     'Call `load_skill` with a skill name only when the task matches:',

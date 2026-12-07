@@ -81,7 +81,7 @@ function formatTokenCount(tokens: number): string {
   return String(tokens);
 }
 
-type ToolCallRenderEntry =
+export type ToolCallRenderEntry =
   | { kind: 'single'; item: ToolCallCardItem }
   | { kind: 'group'; toolName: string; serverName?: string; items: ToolCallCardItem[] };
 
@@ -89,7 +89,7 @@ function isGroupableToolStatus(status: ToolCallCardItem['status']): boolean {
   return status === 'completed' || status === 'error';
 }
 
-function getToolStatusLabel(status: ToolCallCardItem['status']): string {
+export function getToolStatusLabel(status: ToolCallCardItem['status']): string {
   return status === 'pending_confirm'
     ? 'Needs confirmation'
     : status === 'running'
@@ -101,7 +101,11 @@ function getToolStatusLabel(status: ToolCallCardItem['status']): string {
           : 'Done';
 }
 
-function groupToolCalls(toolCalls: ToolCallCardItem[]): ToolCallRenderEntry[] {
+export function getCopyButtonClassName(isCopied: boolean): string {
+  return isCopied ? 'msg-action-btn copied' : 'msg-action-btn';
+}
+
+export function groupToolCalls(toolCalls: ToolCallCardItem[]): ToolCallRenderEntry[] {
   const entries: ToolCallRenderEntry[] = [];
 
   for (const tc of toolCalls) {
@@ -625,7 +629,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   {msg.content.length > 0 && (
                     <button
                       type="button"
-                      className={`msg-action-btn ${copiedMsgId === msg.id ? 'copied' : ''}`}
+                      className={getCopyButtonClassName(copiedMsgId === msg.id)}
                       onClick={() => handleCopyMessage(msg.id, msg.content)}
                       title="Copy message"
                       aria-label="Copy message"

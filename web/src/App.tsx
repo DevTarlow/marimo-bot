@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Brain, Settings } from 'lucide-react';
+import { BookOpen, Brain, ListChecks, NotebookPen, Settings, Sprout } from 'lucide-react';
 import { ChatWindow, type ToolCallCardItem, type UiMessage } from './components/ChatWindow';
 import { MarimoOrb, type MarimoOrbState } from './components/MarimoOrb';
-import { MemoryDrawer } from './components/MemoryDrawer';
+import { MemoryDrawer, todayNotePath } from './components/MemoryDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import {
   abortChatRun,
@@ -766,20 +766,51 @@ export const App: React.FC = () => {
             className={`pill-btn ${settings.enableThinking ? 'active' : ''}`}
             onClick={handleToggleThinking}
             title="Toggle MiniCPM5 thinking mode"
+            aria-label="Toggle thinking mode"
           >
             <Brain size={13} />
-            Thinking
+            <span className="thinking-label">Thinking</span>
           </button>
 
-          <button
-            type="button"
-            className="pill-btn"
-            onClick={() => handleOpenMemoryAt('MEMORY.md')}
-            title="Open Markdown memory drawer"
-          >
-            <BookOpen size={13} />
-            Memory
-          </button>
+          <div className="topbar-nav-group" role="group" aria-label="Memory sections">
+            <button
+              type="button"
+              className={`icon-btn ${memoryOpen && memoryInitialPath === 'SOUL.md' ? 'active' : ''}`}
+              onClick={() => handleOpenMemoryAt('SOUL.md')}
+              title="Soul (SOUL.md)"
+              aria-label="Open Soul"
+            >
+              <Sprout size={15} />
+            </button>
+            <button
+              type="button"
+              className={`icon-btn ${memoryOpen && memoryInitialPath === 'MEMORY.md' ? 'active' : ''}`}
+              onClick={() => handleOpenMemoryAt('MEMORY.md')}
+              title="Memory (MEMORY.md)"
+              aria-label="Open Memory"
+            >
+              <BookOpen size={15} />
+            </button>
+            <button
+              type="button"
+              className={`icon-btn ${memoryOpen && memoryInitialPath === 'REMINDERS.md' ? 'active' : ''}`}
+              onClick={() => handleOpenMemoryAt('REMINDERS.md')}
+              title="Reminders (REMINDERS.md)"
+              aria-label="Open Reminders"
+            >
+              <ListChecks size={15} />
+              {dueReminders.length > 0 && <span className="nav-due-dot" aria-hidden="true" />}
+            </button>
+            <button
+              type="button"
+              className={`icon-btn ${memoryOpen && memoryInitialPath === todayNotePath() ? 'active' : ''}`}
+              onClick={() => handleOpenMemoryAt(todayNotePath())}
+              title="Today's notes"
+              aria-label="Open today's notes"
+            >
+              <NotebookPen size={15} />
+            </button>
+          </div>
 
           <button
             type="button"

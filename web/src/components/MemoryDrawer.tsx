@@ -16,7 +16,7 @@ interface MemoryDrawerProps {
   onClose: () => void;
 }
 
-function todayNotePath(): string {
+export function todayNotePath(): string {
   const now = new Date();
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
@@ -57,7 +57,19 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
     setError(null);
     try {
       const list = await getMemoryList();
-      setFiles(list.files);
+      const nextFiles =
+        targetPath.startsWith('notes/') && !list.files.some((f) => f.path === targetPath)
+          ? [
+              ...list.files.filter((f) => f.kind === 'core'),
+              {
+                path: targetPath,
+                label: targetPath.replace(/^notes\/|\.md$/g, ''),
+                kind: 'note' as const
+              },
+              ...list.files.filter((f) => f.kind === 'note')
+            ]
+          : list.files;
+      setFiles(nextFiles);
       const fileData = await getMemoryFile(targetPath);
       setActivePath(targetPath);
       if (targetPath === 'SOUL.md' && typeof fileData.isDefault === 'boolean') {

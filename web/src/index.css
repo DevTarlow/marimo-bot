@@ -139,6 +139,12 @@ select {
   flex-shrink: 0;
 }
 
+.topbar-nav-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .pill-btn {
   display: inline-flex;
   align-items: center;
@@ -167,6 +173,7 @@ select {
 }
 
 .icon-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -183,6 +190,23 @@ select {
 .icon-btn:hover {
   border-color: var(--moss-bright);
   color: var(--text);
+}
+
+.icon-btn.active {
+  background: var(--moss-soft);
+  border-color: var(--moss);
+  color: var(--moss);
+}
+
+.nav-due-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+  pointer-events: none;
 }
 
 /* Marimo Orb */
@@ -1368,6 +1392,12 @@ select {
 @media (max-width: 480px) {
   .topbar {
     padding: 8px 10px;
+  }
+  .topbar-actions {
+    gap: 4px;
+  }
+  .thinking-label {
+    display: none;
   }
   .brand-sub {
     display: none;

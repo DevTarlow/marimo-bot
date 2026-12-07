@@ -151,6 +151,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     };
   };
 
+  const handleThemeChange = async (nextTheme: 'light' | 'dark-moss') => {
+    setTheme(nextTheme);
+    try {
+      const updated = await updateSettings({ theme: nextTheme });
+      onSettingsUpdated(updated);
+    } catch {
+      // keep optimistic selection if save fails
+    }
+  };
+
   const handleSaveAndTest = async (testOnly = false) => {
     setSavingSettings(!testOnly);
     setTesting(true);
@@ -364,28 +374,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
-            <div className="grid-2">
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={enableThinking}
-                  onChange={(e) => setEnableThinking(e.target.checked)}
-                />
-                <span>Enable thinking mode by default</span>
-              </label>
-
-              <div className="field-group">
-                <label>Theme</label>
-                <select
-                  className="text-input"
-                  value={theme}
-                  onChange={(e) => setTheme(e.target.value === 'dark-moss' ? 'dark-moss' : 'light')}
-                >
-                  <option value="light">Warm Off-White</option>
-                  <option value="dark-moss">Dark Moss</option>
-                </select>
-              </div>
-            </div>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={enableThinking}
+                onChange={(e) => setEnableThinking(e.target.checked)}
+              />
+              <span>Enable thinking mode by default</span>
+            </label>
 
             <details>
               <summary className="muted-note" style={{ cursor: 'pointer' }}>
@@ -476,6 +472,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               >
                 {savingSettings ? 'Saving...' : 'Save Settings'}
               </button>
+            </div>
+          </div>
+
+          {/* Appearance */}
+          <div className="section-card">
+            <div className="section-title-row">
+              <h4>Appearance</h4>
+            </div>
+
+            <div className="field-group">
+              <label>Theme</label>
+              <div className="theme-options">
+                <button
+                  type="button"
+                  className={`theme-choice-btn ${theme === 'light' ? 'active' : ''}`}
+                  onClick={() => handleThemeChange('light')}
+                >
+                  <span className="theme-swatch light" />
+                  <span>Warm Off-White</span>
+                </button>
+                <button
+                  type="button"
+                  className={`theme-choice-btn ${theme === 'dark-moss' ? 'active' : ''}`}
+                  onClick={() => handleThemeChange('dark-moss')}
+                >
+                  <span className="theme-swatch dark-moss" />
+                  <span>Dark Moss</span>
+                </button>
+              </div>
             </div>
           </div>
 

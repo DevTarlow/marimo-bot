@@ -12,9 +12,13 @@
     "build": "npm --workspace=server run build && npm --workspace=web run build",
     "typecheck": "npm --workspace=server run typecheck && npm --workspace=web run typecheck",
     "test": "npm --workspace=server run test && npm --workspace=web run test",
-    "start": "npm --workspace=server run start"
+    "start": "npm --workspace=server run start",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
     "concurrently": "^10.1.0",
     "typescript": "^7.0.2"
   }

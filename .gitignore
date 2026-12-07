@@ -2,6 +2,8 @@ node_modules/
 dist/
 server/dist/
 web/dist/
+src-tauri/target/
+src-tauri/gen/
 .DS_Store
 *.log
 *.tmp

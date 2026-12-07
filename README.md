@@ -67,6 +67,7 @@ Toggle the **Thinking** pill in the top bar anytime. By default, Marimo sends Op
 | `VITE_API_URL` | `http://127.0.0.1:3456` | Base URL the web app calls. Read when Vite starts or builds. |
 | `data/settings.json` | generated defaults | Endpoint, model ID, default thinking mode, sampling overrides, theme, reminder alerts toggle, sound mute, sound & volume. |
 | `data/mcp.json` | `{"servers":[]}` | MCP servers, enabled tools, and confirmation overrides. |
+| `data/desktop.json` | `{"shortcut":"CommandOrControl+Shift+M"}` | Tauri desktop shell config (global summon shortcut). |
 
 ## Data and state
 
@@ -78,7 +79,7 @@ Everything the bot knows lives in `data/`:
 - `reminder-state.json`: tracks already-notified reminder occurrences.
 - `notes/YYYY-MM-DD.md`: daily notes, one file per day.
 - `skills/*/SKILL.md`: personal on-demand skills with YAML frontmatter (`name`, `description`). Only a 1-line catalog stays in context; `load_skill` loads full instructions when needed. See `skills.example/` for starter templates.
-- `settings.json` and `mcp.json`: app and MCP config.
+- `settings.json`, `mcp.json`, and `desktop.json`: app, MCP, and Tauri desktop shortcut config.
 
 `data/*` is gitignored except `data/mcp.example.json`. Chat history is stored in the browser under the `marimo.chat.history.v1` localStorage key; use **New chat** or **Wrap up & save note** above the composer to reset or summarize a thread into today's daily note. Delete a note or memory file to forget that item. Deleting all of `data/` resets the app: starter Markdown and default JSON regenerate, but notes, pinned facts, and MCP setup are gone.
 
@@ -119,6 +120,39 @@ Marimo has no built-in URL fetcher or web crawler. If you want opt-in page fetch
 
 ---
 
+## Desktop Shell (Tauri v2, Early Preview)
+
+`src-tauri/` wraps the static `web/` SPA in a narrow `420×720` companion window (`Marimo Bot`) with a system tray (`Show / Hide` and `Quit`; left-click toggles, unminimizes, and focuses) and a global summon shortcut (`CommandOrControl+Shift+M` by default, stored in `data/desktop.json`). Closing the window hides it to the tray; `Quit` in the tray unregisters the shortcut and exits cleanly.
+
+The Node backend (`server/`) still runs separately (`npm --workspace=server run dev` or `npm run start`); the webview talks to `VITE_API_URL` (default `http://127.0.0.1:3456`).
+
+### Prerequisites (Linux)
+
+- Rust toolchain (`rustc` and `cargo`, e.g. via `rustup`).
+- System dev packages (Ubuntu/Debian):
+  ```bash
+  sudo apt install build-essential pkg-config libssl-dev libwebkit2gtk-4.1-dev \
+    libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf
+  ```
+
+### Dev and Build Commands
+
+```bash
+# Terminal 1: start the local API server
+npm --workspace=server run dev
+
+# Terminal 2: launch the Tauri desktop shell against Vite (127.0.0.1:5173)
+npm run tauri:dev
+```
+
+```bash
+# Build the web SPA and Tauri desktop binary (debug / release, no installers bundled yet)
+npx tauri build --debug
+npm run tauri:build
+```
+
+---
+
 ## Scripts and packaging
 
 ```bash
@@ -126,12 +160,14 @@ npm run typecheck   # Typecheck server/ and web/
 npm test            # Run server and web unit tests
 npm run build       # Build server/dist/ and static web/dist/
 npm run start       # Run the compiled API (node server/dist/index.js)
+npm run tauri:dev   # Start Vite and launch the Tauri v2 desktop window
+npm run tauri:build # Build web/dist/ and the Tauri v2 desktop binary
 ```
 
 `npm run start` does not serve the web build. Preview the built SPA with `npm --workspace=web run preview`, or serve `web/dist/` from any static host.
 
 - `web/` builds strictly to static files in `web/dist/` and routes all backend requests through `web/src/lib/api.ts` (`VITE_API_URL`, default `http://127.0.0.1:3456`).
-- `server/` uses zero native C++ addons and honors `MARIMO_DATA_DIR` for custom app-data paths when bundled as a Tauri v2 sidecar.
+- `server/` uses zero native C++ addons and honors `MARIMO_DATA_DIR` for custom app-data paths when bundled as a Tauri v2 sidecar later.
 
 ## Checks
 
@@ -139,6 +175,8 @@ npm run start       # Run the compiled API (node server/dist/index.js)
 npm run typecheck
 npm test
 npm run build
+(cd src-tauri && cargo check)
+npx tauri build --debug
 ```
 
 There is no lint script in `package.json` yet.

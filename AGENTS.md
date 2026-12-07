@@ -5,7 +5,7 @@ Marimo Bot (MiniCPM Edition) v0.2 is a local-first desktop companion: a React 19
 ## Hard rules
 
 1. Never commit `data/` runtime files (only `data/mcp.example.json` is tracked), `.env*`, credentials, or real MCP config that contains absolute paths or tokens. The `.gitignore` covers these; do not force-add.
-2. Do not edit or commit generated output: `node_modules/`, `server/dist/`, or `web/dist/`.
+2. Do not edit or commit generated output: `node_modules/`, `server/dist/`, `web/dist/`, `src-tauri/target/`, or `src-tauri/gen/`.
 3. Deleting `data/` is destructive. It removes notes, pinned memory, reminders, settings, and MCP setup; only starter Markdown and default JSON regenerate. Do not do it without asking.
 
 ## Commands
@@ -17,9 +17,11 @@ npm run typecheck
 npm test
 npm run build
 npm run start
+npm run tauri:dev
+npm run tauri:build
 ```
 
-There is no lint script yet. `npm run start` runs the compiled API only (`node server/dist/index.js`) and does not serve the web build.
+There is no lint script yet. `npm run start` runs the compiled API only (`node server/dist/index.js`) and does not serve the web build. Desktop checks also run `(cd src-tauri && cargo check)` and `npx tauri build --debug`.
 
 ## Development flow
 
@@ -56,6 +58,9 @@ sections and voice; leave untouched prose alone.
 - `web/src/components/`: chat, settings, memory drawer, file drop, orb.
 - `web/src/lib/api.ts`: typed API client and SSE parser.
 - `web/src/lib/alerts.ts`: browser notification and Web Audio chime helpers.
+- `src-tauri/src/lib.rs`: Tauri v2 tray icon, close-to-tray behavior, and global shortcut registration (`desktop.json`).
+- `src-tauri/tauri.conf.json`: Tauri v2 window, Vite dev/dist wiring, and CSP settings.
+- `src-tauri/Cargo.toml`: Rust dependencies for the Tauri v2 desktop shell.
 - `skills.example/`: tracked starter `SKILL.md` templates.
 - `data/`: local runtime state (gitignored except `mcp.example.json`).
 - `web/public/`: PWA manifest and icons.

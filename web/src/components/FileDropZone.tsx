@@ -25,7 +25,7 @@ export async function readValidatedTextFile(file: File): Promise<AttachedTextFil
   const ext = getExtension(file.name);
   if (!ALLOWED_EXTENSIONS.has(ext)) {
     throw new Error(
-      `Unsupported file "${file.name}". Only plain text files (.txt, .md, .json, .csv, .tsv, .log, .yaml) are supported in v0.1.`
+      `Unsupported file "${file.name}". Only plain text files (.txt, .md, .json, .csv, .tsv, .log, .yaml) are supported.`
     );
   }
 

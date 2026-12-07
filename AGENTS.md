@@ -1,6 +1,6 @@
 # AGENTS.md, Marimo Bot
 
-Marimo Bot (MiniCPM Edition) v0.1 is a local-first desktop companion: a React 19 + Vite 8 SPA in `web/` talking to an Express 5 + TypeScript server in `server/` over `/api`, with SSE streaming for chat. The entry point is `server/src/index.ts` (`npm run dev` starts it and Vite together). It expects an OpenAI-compatible model server, defaults to `MiniCPM5-15B-A2.5B` at `http://127.0.0.1:8080/v1`, and keeps all state as plain Markdown and JSON in `data/`. There is no cloud dependency and no auth layer; everything is meant to run on loopback.
+Marimo Bot (MiniCPM Edition) v0.2 is a local-first desktop companion: a React 19 + Vite 8 SPA in `web/` talking to an Express 5 + TypeScript server in `server/` over `/api`, with SSE streaming for chat. The entry point is `server/src/index.ts` (`npm run dev` starts it and Vite together). It expects an OpenAI-compatible model server, defaults to `MiniCPM5-15B-A2.5B` at `http://127.0.0.1:8080/v1`, and keeps all state as plain Markdown and JSON in `data/`. There is no cloud dependency and no auth layer; everything is meant to run on loopback.
 
 ## Hard rules
 

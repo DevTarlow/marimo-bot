@@ -103,6 +103,7 @@ You can add MCP servers in **Settings -> MCP Servers & Tool Filter**, or copy `d
 
 ```bash
 npm run typecheck   # Typecheck server/ and web/
+npm test            # Run server unit tests
 npm run build       # Build server/dist/ and static web/dist/
 npm run start       # Run the compiled API (node server/dist/index.js)
 ```
@@ -116,10 +117,11 @@ npm run start       # Run the compiled API (node server/dist/index.js)
 
 ```bash
 npm run typecheck
+npm test
 npm run build
 ```
 
-There is no test or lint script in `package.json` yet.
+There is no lint script in `package.json` yet.
 
 ## Known limits
 

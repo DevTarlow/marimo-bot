@@ -35,6 +35,20 @@ function makeId(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 
+function isRawFetchError(message: string): boolean {
+  const lower = message.trim().toLowerCase();
+  return (
+    lower === 'fetch failed' ||
+    lower === 'failed to fetch' ||
+    lower.includes('networkerror when attempting to fetch') ||
+    lower.includes('load failed')
+  );
+}
+
+function formatUnreachableMessage(endpoint: string): string {
+  return `Could not reach the local LLM server at ${endpoint}. Make sure it is running and check your endpoint in Settings.`;
+}
+
 function loadSavedMessages(): UiMessage[] {
   try {
     const raw = localStorage.getItem(CHAT_STORAGE_KEY);
@@ -130,6 +144,14 @@ export const App: React.FC = () => {
       });
     refreshHealth();
   }, []);
+
+  useEffect(() => {
+    const handleFocus = () => {
+      void refreshConnection();
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
+  }, [refreshConnection]);
 
   useEffect(() => {
     try {
@@ -317,15 +339,37 @@ export const App: React.FC = () => {
               break;
             }
 
-            case 'error':
+            case 'error': {
               setIsReadingOrTool(false);
+              const rawMsg = event.data.message || 'Unknown error';
+              const unreachable = event.data.code === 'llm_unreachable' || isRawFetchError(rawMsg);
+              const targetEndpoint = event.data.endpoint ?? settings.endpoint;
+              const displayMsg = isRawFetchError(rawMsg)
+                ? formatUnreachableMessage(targetEndpoint)
+                : rawMsg;
+
+              if (unreachable) {
+                setLlmStatus((prev) => ({
+                  connected: false,
+                  endpoint: targetEndpoint,
+                  model: prev?.model ?? settings.model,
+                  models: [],
+                  error: displayMsg
+                }));
+              }
+
               patchAssistant((m) => ({
                 ...m,
-                content: m.content
-                  ? `${m.content}\n\n[Error: ${event.data.message}]`
-                  : `Error: ${event.data.message}`
+                content: unreachable
+                  ? m.content
+                    ? `${m.content}\n\n${displayMsg}`
+                    : displayMsg
+                  : m.content
+                    ? `${m.content}\n\n[Error: ${displayMsg}]`
+                    : `Error: ${displayMsg}`
               }));
               break;
+            }
 
             case 'done':
               setIsReadingOrTool(false);
@@ -336,10 +380,27 @@ export const App: React.FC = () => {
       );
     } catch (err) {
       if (!controller.signal.aborted) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const rawMsg = err instanceof Error ? err.message : String(err);
+        const unreachable = isRawFetchError(rawMsg);
+        const displayMsg = unreachable ? formatUnreachableMessage(settings.endpoint) : rawMsg;
+        if (unreachable) {
+          setLlmStatus((prev) => ({
+            connected: false,
+            endpoint: settings.endpoint,
+            model: prev?.model ?? settings.model,
+            models: [],
+            error: displayMsg
+          }));
+        }
         patchAssistant((m) => ({
           ...m,
-          content: m.content ? `${m.content}\n\n[Error: ${msg}]` : `Error: ${msg}`
+          content: unreachable
+            ? m.content
+              ? `${m.content}\n\n${displayMsg}`
+              : displayMsg
+            : m.content
+              ? `${m.content}\n\n[Error: ${displayMsg}]`
+              : `Error: ${displayMsg}`
         }));
         refreshConnection();
       }
@@ -511,6 +572,7 @@ export const App: React.FC = () => {
 
       <MemoryDrawer
         open={memoryOpen}
+        initialPath="MEMORY.md"
         refreshKey={memoryRefreshKey}
         onClose={() => {
           setMemoryOpen(false);

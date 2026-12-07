@@ -67,6 +67,64 @@ function formatTokenCount(tokens: number): string {
   return String(tokens);
 }
 
+type ToolCallRenderEntry =
+  | { kind: 'single'; item: ToolCallCardItem }
+  | { kind: 'group'; toolName: string; serverName?: string; items: ToolCallCardItem[] };
+
+function isGroupableToolStatus(status: ToolCallCardItem['status']): boolean {
+  return status === 'completed' || status === 'error';
+}
+
+function getToolStatusLabel(status: ToolCallCardItem['status']): string {
+  return status === 'pending_confirm'
+    ? 'Needs confirmation'
+    : status === 'running'
+      ? 'Running...'
+      : status === 'denied'
+        ? 'Denied'
+        : status === 'error'
+          ? 'Error'
+          : 'Done';
+}
+
+function groupToolCalls(toolCalls: ToolCallCardItem[]): ToolCallRenderEntry[] {
+  const entries: ToolCallRenderEntry[] = [];
+
+  for (const tc of toolCalls) {
+    if (!isGroupableToolStatus(tc.status)) {
+      entries.push({ kind: 'single', item: tc });
+      continue;
+    }
+
+    const prev = entries[entries.length - 1];
+    if (
+      prev &&
+      prev.kind === 'group' &&
+      prev.toolName === tc.toolName &&
+      prev.serverName === tc.serverName
+    ) {
+      prev.items.push(tc);
+    } else if (
+      prev &&
+      prev.kind === 'single' &&
+      isGroupableToolStatus(prev.item.status) &&
+      prev.item.toolName === tc.toolName &&
+      prev.item.serverName === tc.serverName
+    ) {
+      entries[entries.length - 1] = {
+        kind: 'group',
+        toolName: tc.toolName,
+        serverName: tc.serverName,
+        items: [prev.item, tc]
+      };
+    } else {
+      entries.push({ kind: 'single', item: tc });
+    }
+  }
+
+  return entries;
+}
+
 const LLAMA_SERVER_COMMAND =
   'llama-server -hf openbmb/MiniCPM5-15B-A2.5B-GGUF:Q4_K_M -c 16384 -fa on -ctk q8_0 -ctv q8_0 --jinja --min-p 0 --host 127.0.0.1 --port 8080';
 
@@ -303,17 +361,63 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             )}
 
             {msg.toolCalls &&
-              msg.toolCalls.map((tc) => {
-                const statusLabel =
-                  tc.status === 'pending_confirm'
-                    ? 'Needs confirmation'
-                    : tc.status === 'running'
-                      ? 'Running...'
-                      : tc.status === 'denied'
-                        ? 'Denied'
-                        : tc.status === 'error'
-                          ? 'Error'
-                          : 'Done';
+              groupToolCalls(msg.toolCalls).map((entry) => {
+                if (entry.kind === 'group') {
+                  const errCount = entry.items.filter((i) => i.status === 'error').length;
+                  const doneCount = entry.items.length - errCount;
+                  const groupStatusLabel =
+                    errCount === 0
+                      ? 'Done'
+                      : doneCount === 0
+                        ? 'Error'
+                        : `${doneCount} done, ${errCount} error`;
+
+                  return (
+                    <details
+                      key={entry.items[0].toolCallId}
+                      className="tool-card tool-card-collapsible"
+                    >
+                      <summary className="tool-card-head">
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <Wrench size={13} />
+                          {entry.toolName} ×{entry.items.length}
+                        </span>
+                        <span className="tool-source">
+                          {entry.serverName ? `${entry.serverName} · ` : ''}
+                          {groupStatusLabel}
+                        </span>
+                      </summary>
+
+                      <div className="tool-details-body">
+                        {entry.items.map((item, idx) => (
+                          <div key={item.toolCallId} className="tool-group-item">
+                            <div className="tool-group-item-head">
+                              <span>#{idx + 1}</span>
+                              {errCount > 0 && (
+                                <span className="tool-source">
+                                  {getToolStatusLabel(item.status)}
+                                </span>
+                              )}
+                            </div>
+                            <div className="tool-detail-label">Arguments</div>
+                            <pre className="tool-args">
+                              {JSON.stringify(item.arguments, null, 2)}
+                            </pre>
+                            {item.result !== undefined && (
+                              <>
+                                <div className="tool-detail-label">Output</div>
+                                <pre className="tool-args">{item.result}</pre>
+                              </>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  );
+                }
+
+                const tc = entry.item;
+                const statusLabel = getToolStatusLabel(tc.status);
 
                 if (tc.status === 'pending_confirm') {
                   return (

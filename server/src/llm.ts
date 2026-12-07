@@ -3,7 +3,36 @@ import type { Response } from 'express';
 import { normalizeEndpoint, type AppSettings, type McpConfig } from './config.js';
 import type { McpManager } from './mcp.js';
 import { buildSystemPrompt, appendDailyNote } from './memory.js';
-import { getActiveTools, toOpenAiTools, type UnifiedTool } from './tools.js';
+import {
+  AMBIGUOUS_REMINDER_PREFIX,
+  getActiveTools,
+  toOpenAiTools,
+  type UnifiedTool
+} from './tools.js';
+
+export function isLlmUnreachableError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === 'AbortError') return false;
+  if (err.message === 'fetch failed') return true;
+  const cause = (err as Error & { cause?: { code?: string } }).cause;
+  if (cause && typeof cause.code === 'string') {
+    return [
+      'ECONNREFUSED',
+      'ECONNRESET',
+      'ENOTFOUND',
+      'EHOSTUNREACH',
+      'ENETUNREACH',
+      'ETIMEDOUT',
+      'UND_ERR_CONNECT_TIMEOUT',
+      'UND_ERR_SOCKET'
+    ].includes(cause.code);
+  }
+  return false;
+}
+
+export function formatLlmUnreachableMessage(endpoint: string): string {
+  return `Could not reach the local LLM server at ${endpoint}. Make sure it is running and check your endpoint in Settings.`;
+}
 
 export const MAX_ATTACHMENT_BYTES = 102_400; // 100 KB
 
@@ -139,8 +168,9 @@ export async function checkLlmStatus(settings: AppSettings): Promise<LlmStatus> 
       models
     };
   } catch (err) {
-    const message =
-      err instanceof Error
+    const message = isLlmUnreachableError(err)
+      ? formatLlmUnreachableMessage(endpoint)
+      : err instanceof Error
         ? err.name === 'AbortError'
           ? 'Connection timed out'
           : err.message
@@ -339,6 +369,7 @@ export async function runChatTurn(
   const sampling = resolveSamplingParams(settings, enableThinking);
 
   const MAX_TOOL_ROUNDS = 8;
+  let blockFurtherCompleteReminder = false;
 
   try {
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
@@ -537,6 +568,24 @@ export async function runChatTurn(
           }
         }
 
+        if (tool.source === 'builtin' && tool.name === 'complete_reminder' && blockFurtherCompleteReminder) {
+          const blockedMsg =
+            'Blocked: a previous complete_reminder call in this turn was ambiguous. Do not retry or complete multiple reminders automatically; ask the user which specific reminder they want to update.';
+          writeSse(res, 'tool_result', {
+            toolCallId: call.id,
+            toolName: tool.displayName,
+            serverName: tool.serverName,
+            status: 'error',
+            result: blockedMsg
+          });
+          sanitizedMessages.push({
+            role: 'tool',
+            tool_call_id: call.id,
+            content: blockedMsg
+          });
+          continue;
+        }
+
         writeSse(res, 'tool_start', {
           toolCallId: call.id,
           toolName: tool.displayName,
@@ -548,6 +597,13 @@ export async function runChatTurn(
         try {
           const resultText = await tool.execute(parsedArgs);
           if (signal.aborted) return;
+          if (
+            tool.source === 'builtin' &&
+            tool.name === 'complete_reminder' &&
+            resultText.startsWith(AMBIGUOUS_REMINDER_PREFIX)
+          ) {
+            blockFurtherCompleteReminder = true;
+          }
           writeSse(res, 'tool_result', {
             toolCallId: call.id,
             toolName: tool.displayName,
@@ -582,8 +638,16 @@ export async function runChatTurn(
     writeSse(res, 'done', { runId, maxRoundsReached: true });
   } catch (err) {
     if (signal.aborted) return;
-    const message = err instanceof Error ? err.message : String(err);
-    writeSse(res, 'error', { message });
+    const unreachable = isLlmUnreachableError(err);
+    const message = unreachable
+      ? formatLlmUnreachableMessage(endpoint)
+      : err instanceof Error
+        ? err.message
+        : String(err);
+    writeSse(res, 'error', {
+      message,
+      ...(unreachable ? { code: 'llm_unreachable', endpoint } : {})
+    });
     writeSse(res, 'done', { runId });
   } finally {
     activeRuns.delete(runId);
@@ -651,27 +715,35 @@ export async function wrapUpConversation(
   const endpoint = normalizeEndpoint(settings.endpoint);
   const sampling = resolveSamplingParams(settings, false);
 
-  const resp = await fetch(`${endpoint}/chat/completions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: settings.model,
-      stream: false,
-      chat_template_kwargs: { enable_thinking: false },
-      ...sampling,
-      messages: [
-        {
-          role: 'system',
-          content:
-            'Summarize the conversation into 2 to 5 concise plain Markdown bullet points (- ...) capturing key decisions, takeaways, or follow-ups. Output only the bullet points with no intro or outro.'
-        },
-        {
-          role: 'user',
-          content: transcript
-        }
-      ]
-    })
-  });
+  let resp: globalThis.Response;
+  try {
+    resp = await fetch(`${endpoint}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: settings.model,
+        stream: false,
+        chat_template_kwargs: { enable_thinking: false },
+        ...sampling,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Summarize the conversation into 2 to 5 concise plain Markdown bullet points (- ...) capturing key decisions, takeaways, or follow-ups. Output only the bullet points with no intro or outro.'
+          },
+          {
+            role: 'user',
+            content: transcript
+          }
+        ]
+      })
+    });
+  } catch (err) {
+    if (isLlmUnreachableError(err)) {
+      throw new Error(formatLlmUnreachableMessage(endpoint));
+    }
+    throw err;
+  }
 
   if (!resp.ok) {
     const errText = await resp.text().catch(() => '');

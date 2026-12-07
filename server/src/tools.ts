@@ -35,6 +35,8 @@ export interface OpenAiToolDefinition {
   };
 }
 
+export const AMBIGUOUS_REMINDER_PREFIX = 'Ambiguous reminder match:';
+
 function formatRemoveResult(
   singularLabel: string,
   pluralLabel: string,
@@ -169,13 +171,13 @@ export function getBuiltinTools(): UnifiedTool[] {
       name: 'complete_reminder',
       displayName: 'complete_reminder',
       description:
-        'Mark a reminder in REMINDERS.md as done (- [x]) or not done (- [ ]) by matching its text.',
+        'Mark a single reminder in REMINDERS.md as done (- [x]) or not done (- [ ]) by matching its text. Only call this when the user uniquely identifies one reminder; if multiple active reminders match, stop and ask the user which one they meant instead of calling complete_reminder for each match.',
       inputSchema: {
         type: 'object',
         properties: {
           query: {
             type: 'string',
-            description: 'Text or substring matching the reminder task to update.'
+            description: 'Text or substring uniquely matching a single reminder task to update.'
           },
           done: {
             type: 'boolean',
@@ -198,7 +200,7 @@ export function getBuiltinTools(): UnifiedTool[] {
           return `No reminder matching "${query}" found in ${result.file}.`;
         }
         if (result.status === 'ambiguous') {
-          return `Multiple reminders match "${query}". Be more specific:\n${result.matches.join('\n')}`;
+          return `${AMBIGUOUS_REMINDER_PREFIX} ${result.matches.length} reminders match "${query}". No changes were made. Do not call complete_reminder again in this turn; ask the user which specific reminder to update:\n${result.matches.join('\n')}`;
         }
         if (result.status === 'unchanged') {
           return `Reminder in ${result.file} is already marked ${done ? 'done' : 'not done'}: ${result.entry}`;

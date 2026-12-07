@@ -14,11 +14,12 @@ Marimo Bot (MiniCPM Edition) v0.1 is a local-first desktop companion: a React 19
 npm install
 npm run dev
 npm run typecheck
+npm test
 npm run build
 npm run start
 ```
 
-There is no test or lint script yet. `npm run start` runs the compiled API only (`node server/dist/index.js`) and does not serve the web build.
+There is no lint script yet. `npm run start` runs the compiled API only (`node server/dist/index.js`) and does not serve the web build.
 
 ## Development flow
 

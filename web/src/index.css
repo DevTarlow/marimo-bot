@@ -635,6 +635,27 @@ select {
   gap: 6px;
 }
 
+.tool-group-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tool-group-item + .tool-group-item {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.tool-group-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--text);
+}
+
 .tool-detail-label {
   font-size: 11px;
   font-weight: 600;

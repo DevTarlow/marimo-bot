@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarPlus, Check, Save, X } from 'lucide-react';
+import { CalendarPlus, Check, Save, Trash2, X } from 'lucide-react';
 import {
+  clearCompletedReminders,
   getMemoryFile,
   getMemoryList,
   saveMemoryFile,
@@ -9,6 +10,7 @@ import {
 
 interface MemoryDrawerProps {
   open: boolean;
+  initialPath?: string;
   refreshKey?: number;
   onClose: () => void;
 }
@@ -21,18 +23,26 @@ function todayNotePath(): string {
   return `notes/${y}-${m}-${d}.md`;
 }
 
-export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({ open, refreshKey = 0, onClose }) => {
+export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({
+  open,
+  initialPath = 'MEMORY.md',
+  refreshKey = 0,
+  onClose
+}) => {
   const [files, setFiles] = useState<MemoryFileEntry[]>([]);
-  const [activePath, setActivePath] = useState('MEMORY.md');
+  const [activePath, setActivePath] = useState(initialPath);
   const [content, setContent] = useState('');
   const [loadedContent, setLoadedContent] = useState('');
   const [diskChanged, setDiskChanged] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [clearingCompleted, setClearingCompleted] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const isDirty = content !== loadedContent;
+  const hasCompletedReminders =
+    activePath === 'REMINDERS.md' && /^\s*-\s*\[[xX]\](?:\s+.*)?$/m.test(content);
 
   const loadListAndFile = async (targetPath: string, background = false) => {
     if (!background) {
@@ -64,9 +74,12 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({ open, refreshKey = 0
 
   useEffect(() => {
     if (open) {
-      loadListAndFile(activePath, false);
+      setSavedNotice(false);
+      setDiskChanged(false);
+      setActivePath(initialPath);
+      loadListAndFile(initialPath, false);
     }
-  }, [open]);
+  }, [open, initialPath]);
 
   useEffect(() => {
     if (open && refreshKey > 0) {
@@ -123,6 +136,23 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({ open, refreshKey = 0
     }
   };
 
+  const handleClearCompleted = async () => {
+    setClearingCompleted(true);
+    setError(null);
+    setSavedNotice(false);
+    try {
+      if (isDirty) {
+        await saveMemoryFile('REMINDERS.md', content);
+      }
+      await clearCompletedReminders();
+      await loadListAndFile('REMINDERS.md', false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setClearingCompleted(false);
+    }
+  };
+
   return (
     <div className="overlay" onClick={onClose}>
       <aside className="drawer-panel" onClick={(e) => e.stopPropagation()}>
@@ -171,7 +201,21 @@ export const MemoryDrawer: React.FC<MemoryDrawerProps> = ({ open, refreshKey = 0
           )}
 
           <div className="field-group" style={{ flex: 1 }}>
-            <label>{activePath}</label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <label>{activePath}</label>
+              {activePath === 'REMINDERS.md' && (
+                <button
+                  type="button"
+                  className="mini-action-btn"
+                  onClick={handleClearCompleted}
+                  disabled={loading || saving || clearingCompleted || !hasCompletedReminders}
+                  title="Remove completed (- [x]) reminders from data/REMINDERS.md"
+                >
+                  <Trash2 size={11} />
+                  {clearingCompleted ? 'Clearing...' : 'Clear completed'}
+                </button>
+              )}
+            </div>
             <textarea
               className="code-textarea"
               value={content}

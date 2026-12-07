@@ -237,7 +237,14 @@ function resolveUniqueEntryLine(
   }
 
   let candidates = matches;
-  const exactMatches = matches.filter((entry) => {
+  if (candidates.length > 1 && preferredChecked !== undefined) {
+    const stateMatches = candidates.filter((entry) => entry.checked === preferredChecked);
+    if (stateMatches.length > 0) {
+      candidates = stateMatches;
+    }
+  }
+
+  const exactMatches = candidates.filter((entry) => {
     const bodyLower = entry.body.toLowerCase();
     const withoutDueLower = stripDueSuffix(entry.body).toLowerCase();
     return (
@@ -249,13 +256,6 @@ function resolveUniqueEntryLine(
   });
   if (exactMatches.length > 0) {
     candidates = exactMatches;
-  }
-
-  if (candidates.length > 1 && preferredChecked !== undefined) {
-    const stateMatches = candidates.filter((entry) => entry.checked === preferredChecked);
-    if (stateMatches.length > 0) {
-      candidates = stateMatches;
-    }
   }
 
   if (candidates.length > 1) {
@@ -372,6 +372,34 @@ async function removeEntryFromFile(
 
 export function removeReminder(query: string): Promise<RemoveEntryResult> {
   return removeEntryFromFile('REMINDERS.md', query, parseReminderLine);
+}
+
+export async function clearCompletedReminders(): Promise<{
+  file: string;
+  removedCount: number;
+  content: string;
+}> {
+  await ensureDataDir();
+  const existing = await readMemoryFile('REMINDERS.md');
+  const lines = existing ? existing.split(/\r?\n/) : [];
+  const remaining: string[] = [];
+  let removedCount = 0;
+
+  for (const line of lines) {
+    if (/^\s*-\s*\[[xX]\](?:\s+.*)?$/.test(line)) {
+      removedCount += 1;
+    } else {
+      remaining.push(line);
+    }
+  }
+
+  if (removedCount === 0) {
+    return { file: 'REMINDERS.md', removedCount: 0, content: existing };
+  }
+
+  const nextContent = serializeLines(remaining);
+  await writeMemoryFile('REMINDERS.md', nextContent);
+  return { file: 'REMINDERS.md', removedCount, content: nextContent };
 }
 
 export function removePinnedMemory(query: string): Promise<RemoveEntryResult> {

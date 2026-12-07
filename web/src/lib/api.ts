@@ -127,7 +127,7 @@ export type ChatStreamEvent =
         result: string;
       };
     }
-  | { type: 'error'; data: { message: string } }
+  | { type: 'error'; data: { message: string; code?: string; endpoint?: string } }
   | { type: 'done'; data: { runId: string; maxRoundsReached?: boolean } };
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -180,6 +180,20 @@ export function saveMemoryFile(filePath: string, content: string): Promise<{ ok:
     method: 'PUT',
     body: JSON.stringify({ path: filePath, content })
   });
+}
+
+export function clearCompletedReminders(): Promise<{
+  ok: boolean;
+  file: string;
+  removedCount: number;
+  content: string;
+}> {
+  return requestJson<{ ok: boolean; file: string; removedCount: number; content: string }>(
+    '/api/reminders/clear-completed',
+    {
+      method: 'POST'
+    }
+  );
 }
 
 export function getMcpState(): Promise<McpStateResponse> {

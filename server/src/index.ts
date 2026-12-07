@@ -23,6 +23,7 @@ import {
 import { McpManager } from './mcp.js';
 import {
   buildSystemPrompt,
+  clearCompletedReminders,
   ensureDataDir,
   listMemoryFiles,
   readMemoryFile,
@@ -110,6 +111,15 @@ app.put('/api/memory/file', async (req, res) => {
     res.json({ ok: true, path: filePath });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/reminders/clear-completed', async (_req, res) => {
+  try {
+    const result = await clearCompletedReminders();
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });
 

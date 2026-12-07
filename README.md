@@ -65,7 +65,7 @@ Toggle the **Thinking** pill in the top bar anytime. By default, Marimo sends Op
 | `PORT` | `3456` | Server port. |
 | `MARIMO_DATA_DIR` | `data/` at the repo root | Directory for memory, notes, and config. A relative value resolves from the process working directory. |
 | `VITE_API_URL` | `http://127.0.0.1:3456` | Base URL the web app calls. Read when Vite starts or builds. |
-| `data/settings.json` | generated defaults | Endpoint, model ID, default thinking mode, sampling overrides, theme, reminder alert sound & volume. |
+| `data/settings.json` | generated defaults | Endpoint, model ID, default thinking mode, sampling overrides, theme, reminder alerts toggle, sound mute, sound & volume. |
 | `data/mcp.json` | `{"servers":[]}` | MCP servers, enabled tools, and confirmation overrides. |
 
 ## Data and state

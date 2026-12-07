@@ -17,6 +17,8 @@ export interface AppSettings {
   useCustomSampling: boolean;
   samplingOverrides: SamplingOverrides;
   theme: 'light' | 'dark-moss';
+  reminderAlertsEnabled: boolean;
+  muteReminderSound: boolean;
   notificationSound: NotificationSound;
   notificationVolume: number;
 }

@@ -219,22 +219,32 @@ describe('due reminders, notified-state deduplication, and snooze', () => {
 });
 
 describe('settings notification sound and volume sanitization', () => {
-  it('defaults and clamps notificationSound and notificationVolume', () => {
+  it('defaults and clamps reminderAlertsEnabled, muteReminderSound, notificationSound, and notificationVolume', () => {
     const defaults = config.sanitizeSettings({});
+    assert.equal(defaults.reminderAlertsEnabled, true);
+    assert.equal(defaults.muteReminderSound, false);
     assert.equal(defaults.notificationSound, 'chime');
     assert.equal(defaults.notificationVolume, 70);
 
     const custom = config.sanitizeSettings({
+      reminderAlertsEnabled: false,
+      muteReminderSound: true,
       notificationSound: 'bell',
       notificationVolume: 140
     });
+    assert.equal(custom.reminderAlertsEnabled, false);
+    assert.equal(custom.muteReminderSound, true);
     assert.equal(custom.notificationSound, 'bell');
     assert.equal(custom.notificationVolume, 100);
 
     const invalid = config.sanitizeSettings({
+      reminderAlertsEnabled: 'yes' as unknown as boolean,
+      muteReminderSound: 1 as unknown as boolean,
       notificationSound: 'airhorn' as unknown as 'chime',
       notificationVolume: -25
     });
+    assert.equal(invalid.reminderAlertsEnabled, true);
+    assert.equal(invalid.muteReminderSound, false);
     assert.equal(invalid.notificationSound, 'chime');
     assert.equal(invalid.notificationVolume, 0);
   });

@@ -44,6 +44,8 @@ const FALLBACK_SETTINGS: AppSettings = {
   useCustomSampling: false,
   samplingOverrides: {},
   theme: 'light',
+  reminderAlertsEnabled: true,
+  muteReminderSound: false,
   notificationSound: 'chime',
   notificationVolume: 70
 };
@@ -140,6 +142,7 @@ export const App: React.FC = () => {
   const notifiedInSessionRef = useRef<Set<string>>(new Set());
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const settingsLoadedRef = useRef(false);
 
   const triggerSettledOrb = useCallback(() => {
     setOrbSettled(true);
@@ -163,10 +166,18 @@ export const App: React.FC = () => {
   }, []);
 
   const pollDueReminders = useCallback(async () => {
+    if (!settingsRef.current.reminderAlertsEnabled) {
+      setDueReminders([]);
+      return;
+    }
     if (pollingDueRef.current) return;
     pollingDueRef.current = true;
     try {
       const resp = await getDueReminders();
+      if (!settingsRef.current.reminderAlertsEnabled) {
+        setDueReminders([]);
+        return;
+      }
       setDueReminders(resp.due);
       const freshItems = resp.newlyDue.filter((item) => !notifiedInSessionRef.current.has(item.id));
       const activeIds = new Set(resp.due.map((d) => d.id));
@@ -180,10 +191,12 @@ export const App: React.FC = () => {
           notifiedInSessionRef.current.add(item.id);
         }
         const currentSettings = settingsRef.current;
-        void playReminderChime(
-          currentSettings.notificationSound,
-          currentSettings.notificationVolume
-        );
+        if (!currentSettings.muteReminderSound) {
+          void playReminderChime(
+            currentSettings.notificationSound,
+            currentSettings.notificationVolume
+          );
+        }
         showDueNotifications(freshItems, () => {
           window.focus();
         });
@@ -233,7 +246,12 @@ export const App: React.FC = () => {
   useEffect(() => {
     getSettings()
       .then((loaded) => {
+        settingsLoadedRef.current = true;
+        settingsRef.current = loaded;
         setSettings(loaded);
+        if (loaded.reminderAlertsEnabled) {
+          void pollDueReminders();
+        }
         return getLlmStatus();
       })
       .then((status) => setLlmStatus(status))
@@ -241,7 +259,6 @@ export const App: React.FC = () => {
         refreshConnection();
       });
     refreshHealth();
-    void pollDueReminders();
 
     const now = Date.now();
     let shouldCheckGreeting = messages.length === 0;
@@ -274,13 +291,11 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const intervalId = window.setInterval(() => {
-      void pollDueReminders();
-    }, DUE_POLL_INTERVAL_MS);
-
     const handleFocus = () => {
       void refreshConnection();
-      void pollDueReminders();
+      if (settingsRef.current.reminderAlertsEnabled) {
+        void pollDueReminders();
+      }
       try {
         localStorage.setItem(LAST_ACTIVE_STORAGE_KEY, String(Date.now()));
       } catch {
@@ -301,11 +316,29 @@ export const App: React.FC = () => {
     window.addEventListener('focus', handleFocus);
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
-      window.clearInterval(intervalId);
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [refreshConnection, pollDueReminders]);
+
+  useEffect(() => {
+    if (!settings.reminderAlertsEnabled) {
+      setDueReminders([]);
+      return;
+    }
+
+    if (settingsLoadedRef.current) {
+      void pollDueReminders();
+    }
+
+    const intervalId = window.setInterval(() => {
+      void pollDueReminders();
+    }, DUE_POLL_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [settings.reminderAlertsEnabled, pollDueReminders]);
 
   useEffect(() => {
     try {

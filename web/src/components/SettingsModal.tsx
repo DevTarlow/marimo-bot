@@ -46,6 +46,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [model, setModel] = useState(settings.model);
   const [enableThinking, setEnableThinking] = useState(settings.enableThinking);
   const [theme, setTheme] = useState<'light' | 'dark-moss'>(settings.theme);
+  const [reminderAlertsEnabled, setReminderAlertsEnabled] = useState(settings.reminderAlertsEnabled);
+  const [muteReminderSound, setMuteReminderSound] = useState(settings.muteReminderSound);
   const [notificationSound, setNotificationSound] = useState<NotificationSound>(
     settings.notificationSound
   );
@@ -95,6 +97,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setModel(settings.model);
     setEnableThinking(settings.enableThinking);
     setTheme(settings.theme);
+    setReminderAlertsEnabled(settings.reminderAlertsEnabled);
+    setMuteReminderSound(settings.muteReminderSound);
     setNotificationSound(settings.notificationSound);
     setNotificationVolume(settings.notificationVolume);
     setUseCustomSampling(settings.useCustomSampling);
@@ -170,8 +174,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleNotificationUpdate = async (
-    patch: Partial<Pick<AppSettings, 'notificationSound' | 'notificationVolume'>>
+    patch: Partial<
+      Pick<
+        AppSettings,
+        'reminderAlertsEnabled' | 'muteReminderSound' | 'notificationSound' | 'notificationVolume'
+      >
+    >
   ) => {
+    if (patch.reminderAlertsEnabled !== undefined) {
+      setReminderAlertsEnabled(patch.reminderAlertsEnabled);
+    }
+    if (patch.muteReminderSound !== undefined) {
+      setMuteReminderSound(patch.muteReminderSound);
+    }
     if (patch.notificationSound !== undefined) {
       setNotificationSound(patch.notificationSound);
     }
@@ -536,12 +551,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 className="btn"
-                disabled={notificationSound === 'none' || notificationVolume <= 0}
+                disabled={
+                  !reminderAlertsEnabled ||
+                  muteReminderSound ||
+                  notificationSound === 'none' ||
+                  notificationVolume <= 0
+                }
                 onClick={() => void previewReminderSound(notificationSound, notificationVolume)}
               >
                 <Volume2 size={13} />
                 Preview
               </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={reminderAlertsEnabled}
+                  onChange={(e) =>
+                    void handleNotificationUpdate({ reminderAlertsEnabled: e.target.checked })
+                  }
+                />
+                <span>Enable reminder alerts</span>
+              </label>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={muteReminderSound}
+                  disabled={!reminderAlertsEnabled}
+                  onChange={(e) =>
+                    void handleNotificationUpdate({ muteReminderSound: e.target.checked })
+                  }
+                />
+                <span>Mute sound</span>
+              </label>
             </div>
 
             <div className="grid-2">
@@ -550,6 +595,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <select
                   id="reminder-sound-select"
                   className="text-input"
+                  disabled={!reminderAlertsEnabled || muteReminderSound}
                   value={notificationSound}
                   onChange={(e) =>
                     void handleNotificationUpdate({
@@ -566,7 +612,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <div className="field-group">
                 <label htmlFor="reminder-volume-range">
-                  Volume ({notificationSound === 'none' ? 'Muted' : `${notificationVolume}%`})
+                  Volume (
+                  {!reminderAlertsEnabled
+                    ? 'Off'
+                    : muteReminderSound || notificationSound === 'none'
+                      ? 'Muted'
+                      : `${notificationVolume}%`}
+                  )
                 </label>
                 <input
                   id="reminder-volume-range"
@@ -574,7 +626,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   min={0}
                   max={100}
                   step={5}
-                  disabled={notificationSound === 'none'}
+                  disabled={!reminderAlertsEnabled || muteReminderSound || notificationSound === 'none'}
                   value={notificationVolume}
                   onChange={(e) => {
                     const nextVol = Number(e.target.value);

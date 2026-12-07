@@ -31,6 +31,8 @@ export interface AppSettings {
   useCustomSampling: boolean;
   samplingOverrides: SamplingOverrides;
   theme: 'light' | 'dark-moss';
+  reminderAlertsEnabled: boolean;
+  muteReminderSound: boolean;
   notificationSound: NotificationSound;
   notificationVolume: number;
 }
@@ -61,6 +63,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   useCustomSampling: false,
   samplingOverrides: {},
   theme: 'light',
+  reminderAlertsEnabled: true,
+  muteReminderSound: false,
   notificationSound: 'chime',
   notificationVolume: 70
 };
@@ -135,6 +139,14 @@ export function sanitizeSettings(raw: Partial<AppSettings> & Record<string, unkn
     useCustomSampling,
     samplingOverrides,
     theme: raw.theme === 'dark-moss' ? 'dark-moss' : 'light',
+    reminderAlertsEnabled:
+      typeof raw.reminderAlertsEnabled === 'boolean'
+        ? raw.reminderAlertsEnabled
+        : DEFAULT_SETTINGS.reminderAlertsEnabled,
+    muteReminderSound:
+      typeof raw.muteReminderSound === 'boolean'
+        ? raw.muteReminderSound
+        : DEFAULT_SETTINGS.muteReminderSound,
     notificationSound: sanitizeNotificationSound(raw.notificationSound),
     notificationVolume: sanitizeNotificationVolume(raw.notificationVolume)
   };

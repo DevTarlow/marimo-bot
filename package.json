@@ -1,6 +1,6 @@
 {
   "name": "marimo-bot",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Marimo Bot (MiniCPM Edition) - calm, 100% local-first desktop companion",
   "workspaces": [

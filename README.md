@@ -2,7 +2,7 @@
   <img src="./marimo-logo.png" alt="Marimo Bot logo" width="160" />
 </p>
 
-# Marimo Bot (MiniCPM Edition) v0.2
+# Marimo Bot (MiniCPM Edition) v0.3
 
 > **Note:** This project is under active development and changing rapidly. Building in public.
 

@@ -18,6 +18,7 @@ export interface McpServerStatus {
   requireConfirm: boolean;
   transport: 'stdio' | 'http';
   connected: boolean;
+  instructions?: string;
   error?: string;
   tools: DiscoveredMcpTool[];
 }
@@ -25,6 +26,7 @@ export interface McpServerStatus {
 interface ActiveConnection {
   config: McpServerConfig;
   client: Client;
+  instructions?: string;
   tools: Array<{
     name: string;
     description: string;
@@ -127,6 +129,12 @@ export class McpManager {
         )
       ]);
 
+      const rawInstructions = client.getInstructions();
+      const instructions =
+        typeof rawInstructions === 'string' && rawInstructions.trim()
+          ? rawInstructions.trim()
+          : undefined;
+
       const listed = await client.listTools();
       const tools = (listed.tools ?? []).map((t) => ({
         name: t.name,
@@ -137,7 +145,7 @@ export class McpManager {
             : { type: 'object', properties: {} }
       }));
 
-      this.connections.set(server.id, { config: server, client, tools });
+      this.connections.set(server.id, { config: server, client, instructions, tools });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.errors.set(server.id, message);
@@ -198,6 +206,7 @@ export class McpManager {
         requireConfirm: server.requireConfirm,
         transport: server.transport,
         connected: Boolean(active),
+        ...(active?.instructions ? { instructions: active.instructions } : {}),
         error,
         tools
       };

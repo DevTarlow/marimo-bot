@@ -11,7 +11,7 @@ import {
   type RemoveEntryResult
 } from './memory.js';
 import type { McpConfig } from './config.js';
-import type { McpManager } from './mcp.js';
+import type { McpManager, McpServerStatus } from './mcp.js';
 import { listSkills, loadSkillByName } from './skills.js';
 
 export interface UnifiedTool {
@@ -38,6 +38,7 @@ export interface OpenAiToolDefinition {
 }
 
 export const AMBIGUOUS_REMINDER_PREFIX = 'Ambiguous reminder match:';
+export const MAX_MCP_INSTRUCTIONS_CHARS = 600;
 
 function formatRemoveResult(
   singularLabel: string,
@@ -60,7 +61,7 @@ export function getBuiltinTools(): UnifiedTool[] {
       name: 'jot_note',
       displayName: 'jot_note',
       description:
-        "Append a timestamped note to today's daily Markdown note, or save a pinned fact to MEMORY.md when pinned is true.",
+        "Append a timestamped note to Marimo's local daily Markdown file (notes/YYYY-MM-DD.md), or save a lasting fact to Marimo's MEMORY.md when pinned is true. Local Marimo memory only, not external apps or dashboards.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -108,7 +109,7 @@ export function getBuiltinTools(): UnifiedTool[] {
       name: 'read_notes',
       displayName: 'read_notes',
       description:
-        "Read today's note, a specific YYYY-MM-DD daily note, MEMORY.md, or REMINDERS.md.",
+        "Read Marimo's local Markdown files: today's daily note, a specific YYYY-MM-DD daily note, MEMORY.md, or REMINDERS.md. Local Marimo memory only, not external apps or dashboards.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -148,7 +149,8 @@ export function getBuiltinTools(): UnifiedTool[] {
     {
       name: 'add_reminder',
       displayName: 'add_reminder',
-      description: 'Append a Markdown checklist reminder item (- [ ] task) to REMINDERS.md.',
+      description:
+        "Append a Markdown checklist reminder item (- [ ] task) to Marimo's local REMINDERS.md file. Local Marimo checklist only, not external task trackers or dashboards.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -183,7 +185,7 @@ export function getBuiltinTools(): UnifiedTool[] {
       name: 'complete_reminder',
       displayName: 'complete_reminder',
       description:
-        'Mark a single reminder in REMINDERS.md as done (- [x]) or not done (- [ ]) by matching its text. Only call this when the user uniquely identifies one reminder; if multiple active reminders match, stop and ask the user which one they meant instead of calling complete_reminder for each match.',
+        "Mark a single reminder in Marimo's local REMINDERS.md as done (- [x]) or not done (- [ ]) by matching its text. Only call this when the user uniquely identifies one reminder; if multiple active reminders match, stop and ask the user which one they meant instead of calling complete_reminder for each match.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -225,7 +227,7 @@ export function getBuiltinTools(): UnifiedTool[] {
     {
       name: 'remove_reminder',
       displayName: 'remove_reminder',
-      description: 'Remove a reminder line from REMINDERS.md by matching its text.',
+      description: "Remove a reminder line from Marimo's local REMINDERS.md by matching its text.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -253,7 +255,7 @@ export function getBuiltinTools(): UnifiedTool[] {
     {
       name: 'remove_memory',
       displayName: 'remove_memory',
-      description: 'Remove a pinned fact or preference from MEMORY.md by matching its text.',
+      description: "Remove a pinned fact or preference from Marimo's local MEMORY.md by matching its text.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -282,7 +284,7 @@ export function getBuiltinTools(): UnifiedTool[] {
       name: 'search_notes',
       displayName: 'search_notes',
       description:
-        'Case-insensitive keyword search across SOUL.md, MEMORY.md, REMINDERS.md, and all daily notes.',
+        "Case-insensitive keyword search across Marimo's local Markdown files (SOUL.md, MEMORY.md, REMINDERS.md, and daily notes). Local Marimo files only, not external apps or dashboards.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -345,10 +347,14 @@ export function getBuiltinTools(): UnifiedTool[] {
   ];
 }
 
-export function getActiveTools(mcpManager: McpManager, mcpConfig: McpConfig): UnifiedTool[] {
+export function getActiveTools(
+  mcpManager: Pick<McpManager, 'getStatuses' | 'callTool'>,
+  mcpConfig: McpConfig
+): UnifiedTool[] {
   const builtins = getBuiltinTools();
+  // Reserve built-in tool names first so colliding MCP tools are prefixed instead of renaming built-ins.
   const usedNames = new Set(builtins.map((t) => t.name));
-  const allTools: UnifiedTool[] = [...builtins];
+  const mcpTools: UnifiedTool[] = [];
 
   for (const server of mcpManager.getStatuses(mcpConfig)) {
     if (!server.enabled || !server.connected) continue;
@@ -361,7 +367,7 @@ export function getActiveTools(mcpManager: McpManager, mcpConfig: McpConfig): Un
       }
       usedNames.add(exposedName);
 
-      allTools.push({
+      mcpTools.push({
         name: exposedName,
         displayName: mcpTool.name,
         description: mcpTool.description || `MCP tool ${mcpTool.name} from ${server.name}`,
@@ -376,16 +382,80 @@ export function getActiveTools(mcpManager: McpManager, mcpConfig: McpConfig): Un
     }
   }
 
-  return allTools;
+  // Expose active MCP tools before local Markdown tools so external integrations are not overshadowed.
+  return [...mcpTools, ...builtins];
+}
+
+function normalizeMcpInstructions(raw?: string): string {
+  if (!raw) return '';
+  const collapsed = raw.replace(/\s+/g, ' ').trim();
+  if (!collapsed) return '';
+  if (collapsed.length <= MAX_MCP_INSTRUCTIONS_CHARS) {
+    return collapsed;
+  }
+  return `${collapsed.slice(0, MAX_MCP_INSTRUCTIONS_CHARS - 3).trimEnd()}...`;
+}
+
+/**
+ * Build a concise system-prompt routing block summarizing connected MCP servers
+ * and their exact callable tool names whenever at least one MCP tool is active.
+ */
+export function formatMcpRoutingSection(
+  activeTools: UnifiedTool[],
+  statuses: McpServerStatus[]
+): string {
+  const toolsByServer = new Map<string, string[]>();
+  for (const tool of activeTools) {
+    if (tool.source !== 'mcp' || !tool.serverId) continue;
+    const list = toolsByServer.get(tool.serverId) ?? [];
+    list.push(tool.name);
+    toolsByServer.set(tool.serverId, list);
+  }
+
+  if (toolsByServer.size === 0) {
+    return '';
+  }
+
+  const serverLines: string[] = [];
+  for (const server of statuses) {
+    if (!server.enabled || !server.connected) continue;
+    const toolNames = toolsByServer.get(server.id);
+    if (!toolNames || toolNames.length === 0) continue;
+
+    const toolList = toolNames.map((name) => `\`${name}\``).join(', ');
+    const instructions = normalizeMcpInstructions(server.instructions);
+    serverLines.push(
+      instructions
+        ? `  - \`${server.name}\` (tools: ${toolList}): ${instructions}`
+        : `  - \`${server.name}\` (tools: ${toolList})`
+    );
+  }
+
+  if (serverLines.length === 0) {
+    return '';
+  }
+
+  return [
+    '## Tool Routing & Connected MCP Servers',
+    '- Prefer connected MCP tools whenever the user names or refers to an external app, service, or dashboard matching an MCP server or its instructions.',
+    '- Use Marimo\'s built-in local Markdown tools (`jot_note`, `read_notes`, `add_reminder`, `complete_reminder`, `remove_reminder`, `remove_memory`, `search_notes`) only for Marimo\'s own local files (`MEMORY.md`, `REMINDERS.md`, `notes/YYYY-MM-DD.md`), or when no connected MCP tool applies.',
+    '- Connected MCP servers:',
+    ...serverLines
+  ].join('\n');
 }
 
 export function toOpenAiTools(tools: UnifiedTool[]): OpenAiToolDefinition[] {
-  return tools.map((t) => ({
-    type: 'function',
-    function: {
-      name: t.name,
-      description: t.description,
-      parameters: t.inputSchema
-    }
-  }));
+  return tools.map((t) => {
+    const prefix = t.source === 'mcp' && t.serverName ? `[MCP: ${t.serverName}] ` : '';
+    const description =
+      prefix && !t.description.startsWith(prefix) ? `${prefix}${t.description}` : t.description;
+    return {
+      type: 'function',
+      function: {
+        name: t.name,
+        description,
+        parameters: t.inputSchema
+      }
+    };
+  });
 }

@@ -91,6 +91,7 @@ export interface McpServerStatus {
   requireConfirm: boolean;
   transport: 'stdio' | 'http';
   connected: boolean;
+  instructions?: string;
   error?: string;
   tools: DiscoveredMcpTool[];
 }

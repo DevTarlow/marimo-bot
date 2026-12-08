@@ -5,6 +5,7 @@ import type { McpManager } from './mcp.js';
 import { buildSystemPrompt, appendDailyNote } from './memory.js';
 import {
   AMBIGUOUS_REMINDER_PREFIX,
+  formatMcpRoutingSection,
   getActiveTools,
   toOpenAiTools,
   type UnifiedTool
@@ -329,8 +330,9 @@ export async function runChatTurn(
   const enableThinking =
     typeof input.enableThinking === 'boolean' ? input.enableThinking : settings.enableThinking;
 
-  const systemPrompt = await buildSystemPrompt();
   const activeTools = getActiveTools(mcpManager, mcpConfig);
+  const mcpSection = formatMcpRoutingSection(activeTools, mcpManager.getStatuses(mcpConfig));
+  const systemPrompt = await buildSystemPrompt({ mcpSection });
   const toolMap = new Map<string, UnifiedTool>(activeTools.map((t) => [t.name, t]));
   const openAiTools = toOpenAiTools(activeTools);
   activeRuns.set(runId, { abortController, toolMap });

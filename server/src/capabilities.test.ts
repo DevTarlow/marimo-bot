@@ -267,3 +267,108 @@ describe('settings notification sound and volume sanitization', () => {
     assert.equal(invalid.notificationVolume, 0);
   });
 });
+
+describe('MCP tool ordering, collision handling, and routing prompt section', () => {
+  it('places active MCP tools before built-ins, preserves built-in names on collision, and prefixes OpenAI descriptions', async () => {
+    const mockMcpManager = {
+      getStatuses: () => [
+        {
+          id: 'lichen-mcp',
+          name: 'lichen-mcp',
+          enabled: true,
+          requireConfirm: false,
+          transport: 'stdio' as const,
+          connected: true,
+          instructions: 'Read and edit Lichen dashboard.\nUse add_note to write.',
+          tools: [
+            {
+              name: 'search_notes',
+              description: 'Search Lichen notes by keyword.',
+              inputSchema: { type: 'object', properties: { keyword: { type: 'string' } } },
+              enabled: true,
+              requireConfirm: false
+            },
+            {
+              name: 'add_note',
+              description: 'Add a new Lichen note from plain text.',
+              inputSchema: { type: 'object', properties: { text: { type: 'string' } } },
+              enabled: true,
+              requireConfirm: false
+            },
+            {
+              name: 'disabled_tool',
+              description: 'Should not appear.',
+              inputSchema: { type: 'object', properties: {} },
+              enabled: false,
+              requireConfirm: false
+            }
+          ]
+        }
+      ],
+      callTool: async () => 'ok'
+    };
+
+    const mcpConfig = config.DEFAULT_MCP_CONFIG;
+    const activeTools = tools.getActiveTools(mockMcpManager, mcpConfig);
+    const names = activeTools.map((t) => t.name);
+
+    assert.equal(names[0], 'lichen-mcp__search_notes');
+    assert.equal(names[1], 'add_note');
+    assert.equal(names.includes('disabled_tool'), false);
+    assert.ok(names.indexOf('add_note') < names.indexOf('jot_note'));
+    assert.ok(names.includes('search_notes'));
+
+    const openAi = tools.toOpenAiTools(activeTools);
+    const addNoteOpenAi = openAi.find((t) => t.function.name === 'add_note');
+    assert.equal(
+      addNoteOpenAi?.function.description,
+      '[MCP: lichen-mcp] Add a new Lichen note from plain text.'
+    );
+    const jotNoteOpenAi = openAi.find((t) => t.function.name === 'jot_note');
+    assert.ok(jotNoteOpenAi?.function.description.includes('Local Marimo memory only'));
+
+    const routingSection = tools.formatMcpRoutingSection(activeTools, mockMcpManager.getStatuses());
+    assert.ok(routingSection.includes('## Tool Routing & Connected MCP Servers'));
+    assert.ok(routingSection.includes('`lichen-mcp` (tools: `lichen-mcp__search_notes`, `add_note`):'));
+    assert.ok(routingSection.includes('Read and edit Lichen dashboard. Use add_note to write.'));
+
+    const promptWithMcp = await memory.buildSystemPrompt({ mcpSection: routingSection });
+    assert.ok(promptWithMcp.includes('## Tool Routing & Connected MCP Servers'));
+  });
+
+  it('omits routing section when no MCP tools are active and caps long MCP server instructions', () => {
+    const builtinsOnly = tools.getBuiltinTools();
+    assert.equal(tools.formatMcpRoutingSection(builtinsOnly, []), '');
+
+    const longInstructions = 'X'.repeat(tools.MAX_MCP_INSTRUCTIONS_CHARS + 120);
+    const mockMcpManager = {
+      getStatuses: () => [
+        {
+          id: 'verbose',
+          name: 'verbose-server',
+          enabled: true,
+          requireConfirm: true,
+          transport: 'stdio' as const,
+          connected: true,
+          instructions: longInstructions,
+          tools: [
+            {
+              name: 'ping',
+              description: 'Ping.',
+              inputSchema: { type: 'object', properties: {} },
+              enabled: true,
+              requireConfirm: true
+            }
+          ]
+        }
+      ],
+      callTool: async () => 'pong'
+    };
+
+    const activeTools = tools.getActiveTools(mockMcpManager, config.DEFAULT_MCP_CONFIG);
+    const section = tools.formatMcpRoutingSection(activeTools, mockMcpManager.getStatuses());
+    assert.ok(section.includes('`verbose-server` (tools: `ping`):'));
+    assert.ok(section.includes('...'));
+    assert.equal(section.includes(longInstructions), false);
+  });
+});

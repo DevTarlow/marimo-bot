@@ -38,7 +38,7 @@ import {
   listDueReminders,
   snoozeReminder
 } from './reminders.js';
-import { getActiveTools, toOpenAiTools } from './tools.js';
+import { formatMcpRoutingSection, getActiveTools, toOpenAiTools } from './tools.js';
 
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 3456);
@@ -56,8 +56,10 @@ app.use(express.json({ limit: '512kb' }));
 const mcpManager = new McpManager();
 
 app.get('/api/health', async (_req, res) => {
-  const [mcpConfig, systemPrompt] = await Promise.all([loadMcpConfig(), buildSystemPrompt()]);
+  const mcpConfig = await loadMcpConfig();
   const activeTools = getActiveTools(mcpManager, mcpConfig);
+  const mcpSection = formatMcpRoutingSection(activeTools, mcpManager.getStatuses(mcpConfig));
+  const systemPrompt = await buildSystemPrompt({ mcpSection });
   const toolsChars =
     activeTools.length > 0 ? JSON.stringify(toOpenAiTools(activeTools)).length : 0;
   res.json({

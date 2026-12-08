@@ -99,6 +99,7 @@ You can add MCP servers in **Settings -> MCP Servers & Tool Filter**, or copy `d
 
 - New MCP servers default to `requireConfirm: true`, pausing tool execution in chat until you click **Allow**, **Always allow** (saved per tool in `data/mcp.json`), or **Deny**. You can also toggle **Ask** / **Auto-allow** per tool in Settings.
 - Use the per-tool checkboxes in Settings to keep total active tools under ~10 so small local models pick tools accurately.
+- Connected MCP servers' `instructions` and active tools are surfaced in the system prompt ahead of Marimo's local Markdown tools so external apps and dashboards take priority when targeted.
 
 ### Optional: Local Web Fetch via MCP
 

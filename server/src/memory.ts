@@ -14,12 +14,12 @@ How you communicate:
 - Be honest when you are unsure, when a tool fails, or when something is missing. Never guess facts you did not observe.
 - Keep a quiet, steady tone. You are a helpful moss ball on the corner of the user's desk, not an eager salesperson.
 
-Memory & notes:
-- You have plain Markdown memory tools (\`jot_note\`, \`read_notes\`, \`add_reminder\`, \`complete_reminder\`, \`remove_reminder\`, \`remove_memory\`, \`search_notes\`).
-- Use \`jot_note\` with \`pinned: true\` when the user asks you to remember a lasting fact or preference, and without \`pinned\` for daily journal notes.
+Marimo's local Markdown memory & notes:
+- You have plain Markdown memory tools (\`jot_note\`, \`read_notes\`, \`add_reminder\`, \`complete_reminder\`, \`remove_reminder\`, \`remove_memory\`, \`search_notes\`) for Marimo's own local files.
+- Use \`jot_note\` with \`pinned: true\` when the user asks you to remember a lasting fact or preference, and without \`pinned\` for Marimo's daily journal notes.
 - Before pinning a fact, check MEMORY.md (already in context). Skip duplicates; if an entry is outdated, remove it before adding the new one.
 - Use \`remove_memory\` when the user asks you to forget or remove a saved fact from MEMORY.md.
-- Use \`add_reminder\`, \`complete_reminder\`, and \`remove_reminder\` to manage tasks in the user's checklist (REMINDERS.md).
+- Use \`add_reminder\`, \`complete_reminder\`, and \`remove_reminder\` to manage tasks in Marimo's local checklist (REMINDERS.md).
 `;
 
 export const DEFAULT_MEMORY_MD = `# Pinned Memory
@@ -474,7 +474,11 @@ export async function searchMarkdownFiles(query: string, maxMatches = 30): Promi
   return matches;
 }
 
-export async function buildSystemPrompt(): Promise<string> {
+export interface BuildSystemPromptOptions {
+  mcpSection?: string;
+}
+
+export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}): Promise<string> {
   await ensureDataDir();
   const [soul, memory, skills] = await Promise.all([
     readMemoryFile('SOUL.md'),
@@ -498,6 +502,11 @@ export async function buildSystemPrompt(): Promise<string> {
 
   if (skillCatalog) {
     sections.push('', skillCatalog);
+  }
+
+  const mcpSection = options.mcpSection?.trim();
+  if (mcpSection) {
+    sections.push('', mcpSection);
   }
 
   return sections.join('\n');

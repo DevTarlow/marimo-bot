@@ -35,6 +35,7 @@ import {
 import {
   buildGroundedGreeting,
   checkDueReminders,
+  listDueReminders,
   snoozeReminder
 } from './reminders.js';
 import { getActiveTools, toOpenAiTools } from './tools.js';
@@ -61,6 +62,7 @@ app.get('/api/health', async (_req, res) => {
     activeTools.length > 0 ? JSON.stringify(toOpenAiTools(activeTools)).length : 0;
   res.json({
     ok: true,
+    service: 'marimo-bot',
     activeToolCount: activeTools.length,
     builtinToolCount: activeTools.filter((t) => t.source === 'builtin').length,
     mcpToolCount: activeTools.filter((t) => t.source === 'mcp').length,
@@ -148,8 +150,14 @@ app.post('/api/reminders/clear-completed', async (_req, res) => {
   }
 });
 
-app.get('/api/reminders/due', async (_req, res) => {
+app.get('/api/reminders/due', async (req, res) => {
   try {
+    const peek = req.query.peek === '1' || req.query.peek === 'true';
+    if (peek) {
+      const { due } = await listDueReminders();
+      res.json({ due, newlyDue: [] });
+      return;
+    }
     const result = await checkDueReminders();
     res.json(result);
   } catch (err) {

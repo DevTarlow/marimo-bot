@@ -1,14 +1,31 @@
+mod server;
+
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Sender};
+use std::sync::Mutex;
+use std::thread;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent, Runtime, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, Runtime, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+use crate::server::{
+    ensure_server_running, fetch_due_reminder_count, resolve_data_dir, resolve_project_root,
+    ManagedServer,
+};
 
 const DEFAULT_SHORTCUT: &str = "CommandOrControl+Shift+M";
 const DESKTOP_CONFIG_FILENAME: &str = "desktop.json";
+const TRAY_ID: &str = "main-tray";
+const TRAY_POLL_INTERVAL: Duration = Duration::from_secs(30);
+
+const NORMAL_TRAY_PNG: &[u8] = include_bytes!("../icons/64x64.png");
+const DUE_TRAY_PNG: &[u8] = include_bytes!("../icons/tray-due.png");
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -24,24 +41,58 @@ impl Default for DesktopConfig {
     }
 }
 
-fn resolve_desktop_config_path<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
-    if let Some(data_dir) = std::env::var_os("MARIMO_DATA_DIR") {
-        let dir = PathBuf::from(data_dir);
-        if !dir.as_os_str().is_empty() {
-            return Some(dir.join(DESKTOP_CONFIG_FILENAME));
+enum TraySignal {
+    Refresh,
+    Shutdown,
+}
+
+struct TrayState {
+    normal_icon: Option<Image<'static>>,
+    due_icon: Option<Image<'static>>,
+    last_due_count: Mutex<Option<usize>>,
+    poller_tx: Mutex<Option<Sender<TraySignal>>>,
+}
+
+impl TrayState {
+    fn new<R: Runtime>(app: &AppHandle<R>) -> Self {
+        let normal_icon = Image::from_bytes(NORMAL_TRAY_PNG)
+            .map(Image::to_owned)
+            .ok()
+            .or_else(|| {
+                app.default_window_icon()
+                    .map(|img| Image::new_owned(img.rgba().to_vec(), img.width(), img.height()))
+            });
+        let due_icon = Image::from_bytes(DUE_TRAY_PNG).map(Image::to_owned).ok();
+
+        Self {
+            normal_icon,
+            due_icon,
+            last_due_count: Mutex::new(None),
+            poller_tx: Mutex::new(None),
         }
     }
 
-    if let Ok(cwd) = std::env::current_dir() {
-        let local_data = cwd.join("data");
-        if local_data.is_dir() {
-            return Some(local_data.join(DESKTOP_CONFIG_FILENAME));
+    fn set_poller_tx(&self, tx: Sender<TraySignal>) {
+        if let Ok(mut guard) = self.poller_tx.lock() {
+            *guard = Some(tx);
         }
-        if let Some(parent_data) = cwd.parent().map(|p| p.join("data")) {
-            if parent_data.is_dir() {
-                return Some(parent_data.join(DESKTOP_CONFIG_FILENAME));
+    }
+
+    fn signal(&self, msg: TraySignal) {
+        if let Ok(guard) = self.poller_tx.lock() {
+            if let Some(tx) = guard.as_ref() {
+                let _ = tx.send(msg);
             }
         }
+    }
+}
+
+fn resolve_desktop_config_path<R: Runtime>(
+    app: &AppHandle<R>,
+    data_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(dir) = data_dir {
+        return Some(dir.join(DESKTOP_CONFIG_FILENAME));
     }
 
     app.path()
@@ -50,8 +101,11 @@ fn resolve_desktop_config_path<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf
         .map(|dir| dir.join(DESKTOP_CONFIG_FILENAME))
 }
 
-fn load_or_create_desktop_config<R: Runtime>(app: &AppHandle<R>) -> DesktopConfig {
-    let Some(path) = resolve_desktop_config_path(app) else {
+fn load_or_create_desktop_config<R: Runtime>(
+    app: &AppHandle<R>,
+    data_dir: Option<&Path>,
+) -> DesktopConfig {
+    let Some(path) = resolve_desktop_config_path(app, data_dir) else {
         return DesktopConfig::default();
     };
 
@@ -114,6 +168,51 @@ fn load_or_create_desktop_config<R: Runtime>(app: &AppHandle<R>) -> DesktopConfi
     default_cfg
 }
 
+fn update_tray_due_state<R: Runtime>(app: &AppHandle<R>, due_count: usize) {
+    let icon = {
+        let tray_state = app.state::<TrayState>();
+        {
+            let Ok(mut last) = tray_state.last_due_count.lock() else {
+                return;
+            };
+            if *last == Some(due_count) {
+                return;
+            }
+            *last = Some(due_count);
+        }
+
+        if due_count > 0 {
+            tray_state
+                .due_icon
+                .clone()
+                .or_else(|| tray_state.normal_icon.clone())
+        } else {
+            tray_state.normal_icon.clone()
+        }
+    };
+
+    let tooltip = if due_count == 0 {
+        "Marimo Bot".to_string()
+    } else {
+        format!("Marimo Bot — {due_count} due")
+    };
+
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(tray) = handle.tray_by_id(TRAY_ID) else {
+            return;
+        };
+        let _ = tray.set_tooltip(Some(tooltip));
+        if icon.is_some() {
+            let _ = tray.set_icon(icon);
+        }
+    });
+}
+
+fn trigger_tray_refresh<R: Runtime>(app: &AppHandle<R>) {
+    app.state::<TrayState>().signal(TraySignal::Refresh);
+}
+
 fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
         if window.is_minimized().unwrap_or(false) {
@@ -122,6 +221,7 @@ fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
         let _ = window.show();
         let _ = window.set_focus();
     }
+    trigger_tray_refresh(app);
 }
 
 fn toggle_main_window<R: Runtime>(app: &AppHandle<R>) {
@@ -130,10 +230,27 @@ fn toggle_main_window<R: Runtime>(app: &AppHandle<R>) {
         let is_minimized = window.is_minimized().unwrap_or(false);
         if is_visible && !is_minimized {
             let _ = window.hide();
+            trigger_tray_refresh(app);
         } else {
             show_main_window(app);
         }
     }
+}
+
+fn cleanup_before_exit<R: Runtime>(app: &AppHandle<R>) {
+    app.state::<TrayState>().signal(TraySignal::Shutdown);
+    let _ = app.global_shortcut().unregister_all();
+    app.state::<ManagedServer>().shutdown();
+}
+
+#[tauri::command]
+fn focus_main_window(app: AppHandle) {
+    show_main_window(&app);
+}
+
+#[tauri::command]
+fn set_tray_due_count(app: AppHandle, count: usize) {
+    update_tray_due_state(&app, count);
 }
 
 fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
@@ -141,14 +258,14 @@ fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
     let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&toggle_item, &quit_item])?;
 
-    let mut builder = TrayIconBuilder::with_id("main-tray")
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Marimo Bot")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "toggle" => toggle_main_window(app),
             "quit" => {
-                let _ = app.global_shortcut().unregister_all();
+                cleanup_before_exit(app);
                 app.exit(0);
             }
             _ => {}
@@ -164,16 +281,36 @@ fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
             }
         });
 
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
+    if let Some(icon) = app.state::<TrayState>().normal_icon.clone() {
+        builder = builder.icon(icon);
     }
 
     builder.build(app)?;
     Ok(())
 }
 
-fn setup_global_shortcut<R: Runtime>(app: &tauri::App<R>) {
-    let config = load_or_create_desktop_config(app.handle());
+fn start_tray_poller<R: Runtime>(app: &AppHandle<R>) {
+    let (tx, rx) = mpsc::channel::<TraySignal>();
+    app.state::<TrayState>().set_poller_tx(tx);
+
+    let handle = app.clone();
+    thread::spawn(move || {
+        loop {
+            let port = handle.state::<ManagedServer>().port;
+            if let Ok(due_count) = fetch_due_reminder_count(port) {
+                update_tray_due_state(&handle, due_count);
+            }
+
+            match rx.recv_timeout(TRAY_POLL_INTERVAL) {
+                Ok(TraySignal::Refresh) | Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Ok(TraySignal::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    });
+}
+
+fn setup_global_shortcut<R: Runtime>(app: &tauri::App<R>, data_dir: Option<&Path>) {
+    let config = load_or_create_desktop_config(app.handle(), data_dir);
     let shortcut = config.shortcut.trim().to_string();
 
     if let Err(err) = app
@@ -190,12 +327,48 @@ fn setup_global_shortcut<R: Runtime>(app: &tauri::App<R>) {
     }
 }
 
+fn create_main_window<R: Runtime>(app: &tauri::App<R>, api_base_url: &str) -> tauri::Result<()> {
+    let window_config = app
+        .config()
+        .app
+        .windows
+        .first()
+        .expect("main window config must be defined in tauri.conf.json");
+
+    let serialized_url = serde_json::to_string(api_base_url)
+        .unwrap_or_else(|_| "\"http://127.0.0.1:3456\"".to_string());
+    let init_script = format!("window.__MARIMO_API_URL__ = {serialized_url};");
+
+    WebviewWindowBuilder::from_config(app.handle(), window_config)?
+        .initialization_script(&init_script)
+        .build()?;
+
+    Ok(())
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            focus_main_window,
+            set_tray_due_count
+        ])
         .setup(|app| {
+            let project_root = resolve_project_root();
+            let data_dir = resolve_data_dir(app.handle(), project_root.as_deref());
+
+            let managed_server =
+                ensure_server_running(app.handle(), project_root.as_deref(), data_dir.as_deref());
+            let api_base_url = managed_server.base_url.clone();
+
+            app.manage(managed_server);
+            app.manage(TrayState::new(app.handle()));
+
             setup_tray(app)?;
-            setup_global_shortcut(app);
+            setup_global_shortcut(app, data_dir.as_deref());
+            create_main_window(app, &api_base_url)?;
+            start_tray_poller(app.handle());
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -203,6 +376,7 @@ pub fn run() {
                 if window.label() == "main" {
                     api.prevent_close();
                     let _ = window.hide();
+                    trigger_tray_refresh(window.app_handle());
                 }
             }
         })
@@ -211,7 +385,7 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
-            let _ = app_handle.global_shortcut().unregister_all();
+            cleanup_before_exit(app_handle);
         }
     });
 }

@@ -31,10 +31,12 @@ import {
   type ScheduledReminder
 } from './lib/api';
 import {
+  focusDesktopWindow,
   getNotificationPermission,
   playReminderChime,
   requestNotificationPermission,
   showDueNotifications,
+  syncTrayDueCount,
   unlockAudio
 } from './lib/alerts';
 
@@ -178,6 +180,7 @@ export const App: React.FC = () => {
   const pollDueReminders = useCallback(async () => {
     if (!settingsRef.current.reminderAlertsEnabled) {
       setDueReminders([]);
+      syncTrayDueCount(0);
       return;
     }
     if (pollingDueRef.current) return;
@@ -186,9 +189,11 @@ export const App: React.FC = () => {
       const resp = await getDueReminders();
       if (!settingsRef.current.reminderAlertsEnabled) {
         setDueReminders([]);
+        syncTrayDueCount(0);
         return;
       }
       setDueReminders(resp.due);
+      syncTrayDueCount(resp.due.length);
       const freshItems = resp.newlyDue.filter((item) => !notifiedInSessionRef.current.has(item.id));
       const activeIds = new Set(resp.due.map((d) => d.id));
       for (const id of notifiedInSessionRef.current) {
@@ -208,7 +213,7 @@ export const App: React.FC = () => {
           );
         }
         showDueNotifications(freshItems, () => {
-          window.focus();
+          focusDesktopWindow();
         });
         const alertMsg: UiMessage = {
           id: makeId(),
@@ -334,6 +339,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!settings.reminderAlertsEnabled) {
       setDueReminders([]);
+      syncTrayDueCount(0);
       return;
     }
 

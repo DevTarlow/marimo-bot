@@ -148,6 +148,24 @@ describe('due reminders, notified-state deduplication, and snooze', () => {
     assert.ok(stateRaw.notified['2026-12-08 09:00|take dog out']);
   });
 
+  it('listDueReminders peeks due items without mutating reminder-state.json', async () => {
+    await fs.rm(reminders.REMINDER_STATE_PATH, { force: true });
+    await memory.writeMemoryFile(
+      'REMINDERS.md',
+      '# Reminders\n\n- [ ] Water plants @2026-12-08 09:00\n'
+    );
+
+    const checkTime = new Date(2026, 11, 8, 9, 5, 0, 0);
+    const peeked = await reminders.listDueReminders(checkTime);
+    assert.equal(peeked.due.length, 1);
+    assert.equal(peeked.due[0].task, 'Water plants');
+
+    await assert.rejects(fs.access(reminders.REMINDER_STATE_PATH));
+
+    const checked = await reminders.checkDueReminders(checkTime);
+    assert.equal(checked.newlyDue.length, 1);
+  });
+
   it('snoozeReminder bumps @YYYY-MM-DD HH:MM by 15m and triggers fresh notification when new time arrives', async () => {
     await memory.writeMemoryFile(
       'REMINDERS.md',

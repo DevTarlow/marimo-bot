@@ -122,6 +122,33 @@ export async function previewReminderSound(
   }
 }
 
+export function isTauriRuntime(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.__TAURI_INTERNALS__?.invoke === 'function'
+  );
+}
+
+async function invokeTauriCommand(cmd: string, args?: Record<string, unknown>): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await window.__TAURI_INTERNALS__?.invoke?.(cmd, args);
+  } catch {
+    // ignore desktop IPC failures
+  }
+}
+
+export function focusDesktopWindow(): void {
+  if (typeof window !== 'undefined') {
+    window.focus();
+  }
+  void invokeTauriCommand('focus_main_window');
+}
+
+export function syncTrayDueCount(count: number): void {
+  void invokeTauriCommand('set_tray_due_count', { count });
+}
+
 export function showDueNotifications(
   items: ScheduledReminder[],
   onSelect?: () => void
@@ -142,7 +169,7 @@ export function showDueNotifications(
       tag: 'marimo-due-reminder'
     });
     notification.onclick = () => {
-      window.focus();
+      focusDesktopWindow();
       onSelect?.();
       notification.close();
     };

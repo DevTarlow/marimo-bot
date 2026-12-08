@@ -1,4 +1,20 @@
-const BASE_URL = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:3456').replace(/\/+$/, '');
+declare global {
+  interface Window {
+    __MARIMO_API_URL__?: string;
+    __TAURI_INTERNALS__?: {
+      invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+    };
+  }
+}
+
+export function getApiBaseUrl(): string {
+  const injected =
+    typeof window !== 'undefined' && typeof window.__MARIMO_API_URL__ === 'string'
+      ? window.__MARIMO_API_URL__.trim()
+      : '';
+  const raw = injected || import.meta.env.VITE_API_URL || 'http://127.0.0.1:3456';
+  return raw.replace(/\/+$/, '');
+}
 
 export interface SamplingOverrides {
   temperature?: number;
@@ -138,7 +154,7 @@ export type ChatStreamEvent =
   | { type: 'done'; data: { runId: string; maxRoundsReached?: boolean } };
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(`${BASE_URL}${path}`, {
+  const resp = await fetch(`${getApiBaseUrl()}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -294,7 +310,7 @@ export function confirmToolCall(
 
 export async function abortChatRun(runId: string): Promise<void> {
   try {
-    await fetch(`${BASE_URL}/api/chat/abort`, {
+    await fetch(`${getApiBaseUrl()}/api/chat/abort`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ runId }),
@@ -326,7 +342,7 @@ export async function streamChat(
   onEvent: (event: ChatStreamEvent) => void,
   signal?: AbortSignal
 ): Promise<void> {
-  const resp = await fetch(`${BASE_URL}/api/chat`, {
+  const resp = await fetch(`${getApiBaseUrl()}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),

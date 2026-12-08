@@ -58,7 +58,9 @@ sections and voice; leave untouched prose alone.
 - `web/src/components/`: chat, settings, memory drawer, file drop, orb.
 - `web/src/lib/api.ts`: typed API client and SSE parser.
 - `web/src/lib/alerts.ts`: browser notification and Web Audio chime helpers.
-- `src-tauri/src/lib.rs`: Tauri v2 tray icon, close-to-tray behavior, and global shortcut registration (`desktop.json`).
+- `src-tauri/src/lib.rs`: Tauri v2 tray icon/due-badge polling, close-to-tray, global shortcut registration (`desktop.json`), and window creation with `window.__MARIMO_API_URL__`.
+- `src-tauri/src/server.rs`: Managed `server/` lifecycle (port resolution, external server reuse, `/api/health` readiness wait, clean termination).
+- `src-tauri/src/main.rs`: Linux WebKitGTK DMA-BUF workaround and desktop entrypoint.
 - `src-tauri/tauri.conf.json`: Tauri v2 window, Vite dev/dist wiring, and CSP settings.
 - `src-tauri/Cargo.toml`: Rust dependencies for the Tauri v2 desktop shell.
 - `skills.example/`: tracked starter `SKILL.md` templates.

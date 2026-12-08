@@ -120,11 +120,11 @@ Marimo has no built-in URL fetcher or web crawler. If you want opt-in page fetch
 
 ---
 
-## Desktop Shell (Tauri v2, Early Preview)
+## Desktop Shell (Tauri v2)
 
-`src-tauri/` wraps the static `web/` SPA in a narrow `420×720` companion window (`Marimo Bot`) with a system tray (`Show / Hide` and `Quit`; left-click toggles, unminimizes, and focuses) and a global summon shortcut (`CommandOrControl+Shift+M` by default, stored in `data/desktop.json`). Closing the window hides it to the tray; `Quit` in the tray unregisters the shortcut and exits cleanly.
+`src-tauri/` wraps the static `web/` SPA in a narrow `420×720` companion window (`Marimo Bot`) with a system tray (`Show / Hide` and `Quit`; left-click toggles, unminimizes, and focuses), a due-reminder tray badge and tooltip (`Marimo Bot` vs `Marimo Bot — N due`, polled lightly via `/api/reminders/due?peek=1`), and a global summon shortcut (`CommandOrControl+Shift+M` by default, stored in `data/desktop.json`). Closing the window hides it to the tray; `Quit` in the tray unregisters the shortcut, stops the managed `server/` child if Tauri spawned it, and exits cleanly.
 
-The Node backend (`server/`) still runs separately (`npm --workspace=server run dev` or `npm run start`); the webview talks to `VITE_API_URL` (default `http://127.0.0.1:3456`).
+On launch (dev and built binary), `src-tauri/` checks whether a healthy `marimo-bot` server is already listening on `127.0.0.1:3456` (or `MARIMO_PORT`/`PORT`) and reuses it if present; otherwise it spawns `node` with `MARIMO_DATA_DIR` pointing at `data/`, waits for `/api/health`, and injects the resolved URL (`window.__MARIMO_API_URL__`) into the webview. Node.js is still required on `PATH` (or via `MARIMO_NODE_BIN`).
 
 ### Prerequisites (Linux)
 
@@ -138,15 +138,12 @@ The Node backend (`server/`) still runs separately (`npm --workspace=server run 
 ### Dev and Build Commands
 
 ```bash
-# Terminal 1: start the local API server
-npm --workspace=server run dev
-
-# Terminal 2: launch the Tauri desktop shell against Vite (127.0.0.1:5173)
+# Launch the Tauri desktop shell (automatically starts Vite and server/ if not already running)
 npm run tauri:dev
 ```
 
 ```bash
-# Build the web SPA and Tauri desktop binary (debug / release, no installers bundled yet)
+# Build server/dist/, web/dist/, and the Tauri desktop binary (debug / release, no installers bundled)
 npx tauri build --debug
 npm run tauri:build
 ```

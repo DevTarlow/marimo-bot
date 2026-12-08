@@ -111,6 +111,18 @@ async function writeReminderState(state: ReminderState): Promise<void> {
   await fs.rename(tmpPath, REMINDER_STATE_PATH);
 }
 
+export async function listDueReminders(now = new Date()): Promise<{
+  due: ScheduledReminder[];
+}> {
+  await ensureDataDir();
+  const content = await readMemoryFile('REMINDERS.md');
+  const scheduled = parseScheduledReminders(content);
+  const nowMs = now.getTime();
+  return {
+    due: scheduled.filter((item) => nowMs >= item.dueTimestamp)
+  };
+}
+
 let reminderCheckChain: Promise<unknown> = Promise.resolve();
 
 export function checkDueReminders(now = new Date()): Promise<{
